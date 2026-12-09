@@ -115,7 +115,8 @@ coupling or limits the context needed for a change. Preserve behavior during ref
 Key source files for audio work: `src/windows/widget/hooks/useWidgetRecording.ts`,
 `src/windows/widget/services/recordingRuntime.ts`, `src-tauri/src/native_voice_recorder.rs`,
 `src-tauri/src/ai.rs`, `src-tauri/src/media/`, `src-tauri/src/bin/talkee-stt.rs`,
-`src-tauri/src/call_capture.rs`, `src/lib/callCapture.ts`.
+`src-tauri/src/call_capture.rs`, `src-tauri/src/call_quality/`, `src/lib/callCapture.ts`,
+`src/lib/callVoiceProfile.ts`.
 
 ## Workflow
 

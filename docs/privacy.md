@@ -143,6 +143,27 @@ is saved. Only rows the user selects are added, existing terms and rules are not
 overwritten, and import never turns on application, the schedule, an API consent
 or the correction hotkey. Neither action makes a network request.
 
+### Call voice profile
+
+The optional voice profile used by quality call transcription is local biometric
+data. Enrollment records 15–30 seconds of the user's speech, extracts one
+normalized speaker embedding per sample and immediately discards the recording.
+Only up to five embeddings, the model id, dimension and timestamps are stored in
+`app_data/voice-profile/profile.json`, written atomically with owner-only `0600`
+permissions. Audio samples are not retained.
+
+The profile is never sent to a network endpoint, never included in history,
+summaries, statistics or vocabulary export, and never written to diagnostic logs.
+The CAM++ model is downloaded from the existing `github.com` allowlist only after
+the user explicitly records a sample. Deleting the profile removes all embeddings
+and metadata; call recordings and transcripts are unaffected. A changed model id or
+schema version makes the old profile unusable and requires re-enrollment rather
+than comparing vectors from different embedding spaces.
+
+Quality call transcription itself runs entirely through local sidecars: diarization,
+both STT passes, the cascade and voiceprint matching. It never sends call audio or
+text to a remote endpoint, even when the global dictation mode is API.
+
 ### Local diagnostic logs
 
 Application diagnostics stay on this computer in `~/.talkee/talkee.log` and up to

@@ -2,6 +2,8 @@
 // translations can be added per-feature without merge conflicts; they are merged
 // here into one typed lookup. To add a new area: create ./dict/<area>.ts exporting
 // `as const`, import it, and spread it into MESSAGES below.
+
+import { callQuality } from "./dict/callQuality";
 import { chat } from "./dict/chat";
 import { cleanup } from "./dict/cleanup";
 import { common } from "./dict/common";
@@ -31,6 +33,7 @@ export const MESSAGES = {
   ...widget,
   ...components,
   ...libMessages,
+  ...callQuality,
   ...summary,
   ...onboarding,
   ...vocabulary,

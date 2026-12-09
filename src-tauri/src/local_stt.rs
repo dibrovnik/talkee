@@ -14,6 +14,7 @@ use tokio::io::AsyncWriteExt;
 const WHISPER_RUNTIME_NAME: &str = "talkee-stt";
 const DIARIZATION_RUNTIME_NAME: &str = "talkee-diarize";
 const WHISPER_RUNTIME_API_VERSION: u32 = 3;
+const DIARIZATION_RUNTIME_API_VERSION: u32 = 2;
 pub const MODEL_DOWNLOAD_PROGRESS_EVENT: &str = "local-stt-model-download-progress";
 pub const LOCAL_DIARIZATION_MODEL_ID: &str = "sherpa-diarization-pyannote-titanet-int8";
 const MODEL_DOWNLOAD_MAX_ATTEMPTS: usize = 3;
@@ -828,9 +829,16 @@ fn is_expected_runtime_health(health: &HealthResponse, kind: LocalRuntimeKind) -
             .map(|value| value.eq_ignore_ascii_case(kind.engine_name()))
             .unwrap_or(false);
 
-    identity_matches
-        && (kind != LocalRuntimeKind::Whisper
-            || health.api_version.unwrap_or_default() >= WHISPER_RUNTIME_API_VERSION)
+    let version_matches = match kind {
+        LocalRuntimeKind::Whisper => {
+            health.api_version.unwrap_or_default() >= WHISPER_RUNTIME_API_VERSION
+        }
+        LocalRuntimeKind::Diarization => {
+            health.api_version.unwrap_or_default() >= DIARIZATION_RUNTIME_API_VERSION
+        }
+    };
+
+    identity_matches && version_matches
 }
 
 fn is_stale_managed_runtime_health(health: &HealthResponse, kind: LocalRuntimeKind) -> bool {

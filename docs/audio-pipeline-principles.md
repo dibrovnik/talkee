@@ -49,6 +49,24 @@ Widget call mode
 -> file transcription pipeline
 ```
 
+Quality call transcription (separate, opt-in mode):
+
+```text
+Finished call with saved mic/system tracks
+-> src/lib/callCapture.ts quality branch
+-> src-tauri/src/call_quality/transcribe_call_quality
+-> normalize each track to 16 kHz mono PCM16
+-> diarization sidecar: speaker turns + CAM++ cluster embeddings
+-> merge short turns, cap units at 20 s
+-> GigaAM pass over all units
+-> Parakeet pass over the same units
+-> deterministic Latin-term cascade per unit
+-> voiceprint match / source rules -> «Вы» or «Гость N»
+-> chronological merge -> history
+```
+
+Quality mode is local-only and never changes the dictation model or path.
+
 Live translation:
 
 ```text
@@ -282,6 +300,8 @@ Rules:
 - `media::convert_audio_to_local_stt_wav()` must skip ffmpeg when input is already ready.
 - File transcription should also skip ffmpeg for ready WAV files that fit into one STT request.
 - GigaAM v3 E2E RNNT is a non-streaming, short-form model. Keep ordinary dictation on the batch path and split file transcription into chunks no longer than 25 seconds.
+- Quality call mode uses the same 25-second contract but slices by speaker turn
+  and caps every unit at 20 seconds so GigaAM never sees a longer utterance.
 - ffmpeg remains the correct path for arbitrary audio/video, WebM/Opus, MP3/M4A/MP4, diarization prep, and chunking.
 
 When editing conversion code, preserve the logs:
@@ -411,6 +431,38 @@ the selected final model is the streaming Nemotron and a Russian batch model
 (GigaAM v3, then Whisper large-v3-turbo) is installed, the batch model produces
 the authoritative call transcript while Nemotron keeps the live preview.
 
+### Quality call mode
+
+`callQualityMode` is a separate, opt-in finalization path for completed calls.
+It must not change ordinary dictation, file transcription or live translation.
+
+- Prerequisites are explicit: GigaAM v3 (`ai-sage/GigaAM-v3`), Parakeet v3
+  (`nvidia/parakeet-tdt-0.6b-v3`), the sherpa diarization package and, when a
+  voice profile is used, the CAM++ speaker model. Missing components fail the
+  call with a user-facing reason; never fall back to one model or a remote API.
+- Each track is normalized to 16 kHz mono PCM16. Diarization runs before STT and
+  returns turns plus one CAM++ embedding per cluster. Adjacent same-speaker turns
+  are merged (gap < 0.8 s), fragments < 0.35 s are dropped and long turns are
+  split at 20 s.
+- Speech units are transcribed twice with identical WAV slices. The runtime has
+  a single-model cache, so run one complete GigaAM pass and then one complete
+  Parakeet pass for each track instead of alternating models per unit.
+- The cascade is text-only and deterministic. GigaAM is authoritative; Parakeet
+  may replace a span only when it is entirely Latin, the base span has no
+  service words, no digits are lost and phonetic similarity is at least 0.4.
+- A locally enrolled voice profile is compared with cluster embeddings by cosine
+  similarity (threshold 0.62, minimum 1.5 s of cluster speech, 0.03 margin over
+  the runner-up). Only the best confident cluster becomes 「Вы」; otherwise the
+  source rule applies, or balanced microphone speakers stay guests.
+- Mic and system segments are interleaved by start time. Guest numbers are
+  global across both tracks; adjacent segments of one speaker within 1.2 s are
+  merged. The backend returns stable speaker ids (`call_user`, `call_guest_N`);
+  the frontend localizes their visible labels.
+- Progress is emitted as `call-quality-progress` with measured unit counts. The
+  native request is registered with `file_jobs`, so the history stop button can
+  cancel it. Late results never replace an interrupted row.
+
+
 Current system-audio support:
 
 - macOS: implemented via a stereo global Core Audio tap / aggregate device in
@@ -445,10 +497,13 @@ current marker.
 
 Local speaker diarization uses:
 
-- local Whisper segments with timestamps;
+- local Whisper segments with timestamps (fast file/call path);
 - local diarization runtime segments;
 - overlap/nearest matching in `ai.rs`;
 - final formatting in `format_speaker_transcript()`.
+
+Quality call mode uses a different order: diarization first, one embedding per
+cluster, then per-turn transcription. It does not reuse the overlap matcher.
 
 Rules:
 
@@ -456,6 +511,9 @@ Rules:
 - Filter known repeated/hallucinated STT segments before assigning speakers.
 - If the system track has no diarizable speech, the existing mic fallback is acceptable, but logs must make that explicit.
 - Speaker labels shown to users should stay product-facing: `Вы`, `Гость N`.
+- Voice-profile embeddings are biometric data: store only normalized vectors in
+  `app_data/voice-profile/profile.json`, never log them, never include them in
+  history/export, and delete them on explicit request.
 
 ## Logging Contract
 
@@ -469,7 +527,9 @@ Required evidence:
 - ffmpeg start and finish timing;
 - STT endpoint and response status;
 - file chunk index, total chunks, and chunk size;
-- call system capture level and source/stored format.
+- call system capture level and source/stored format;
+- quality call: track kind, duration, raw turns, speech units, cascade
+  replacements, voiceprint match and safe failure reason.
 
 Do not log API keys, device tokens, or full local model paths if they include sensitive user names.
 
@@ -498,6 +558,10 @@ Manual checks when behavior changes:
 - MP3/MP4/WebM files still go through ffmpeg.
 - Long local call/file transcription with pauses does not produce repeated `Спасибо` / `Продолжение следует`.
 - macOS call capture does not regress.
+- Quality call mode: two-track call, in-room mic-only call, enrolled/deleted
+  voice profile, missing Parakeet error and retry. Confirm that a normal
+  dictation immediately after a quality call still uses one model and keeps its
+  usual latency.
 
 ## Release Notes For Audio Dependencies
 

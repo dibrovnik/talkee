@@ -3,6 +3,8 @@ import { describe, expect, test } from "bun:test";
 import {
   buildCallLiveSpeakerTranscript,
   formatCallLiveTranscript,
+  localizeQualityCallResult,
+  qualityCallHistoryFields,
   resolveCallFinalSettings,
 } from "./callCapture";
 import { DEFAULT_SETTINGS } from "./store";
@@ -120,4 +122,111 @@ test("tray uses the shared call pipeline with synchronous duplicate guards", asy
   // Call tracks are never gated by the voice-dictation retention setting.
   expect(pipeline).not.toContain("saveRecordingAudio");
   expect(pipeline).toContain("callTracks: session.tracks.map");
+});
+
+test("maps a quality call result to speaker history fields", () => {
+  const fields = qualityCallHistoryFields({
+    text: "[00:00:00] Вы: Привет\n[00:00:03] Гость 1: Здравствуйте",
+    speakers: [
+      { id: "call_user", label: "Вы" },
+      { id: "call_guest_1", label: "Гость 1" },
+    ],
+    segments: [
+      {
+        start: 0,
+        end: 2,
+        speakerId: "call_user",
+        speakerLabel: "Вы",
+        text: "Привет",
+      },
+      {
+        start: 3,
+        end: 5,
+        speakerId: "call_guest_1",
+        speakerLabel: "Гость 1",
+        text: "Здравствуйте",
+      },
+    ],
+    tracks: [
+      {
+        kind: "mic",
+        durationSeconds: 5,
+        speechSeconds: 2,
+        units: 1,
+        replacements: 1,
+        detectedSpeech: true,
+      },
+      {
+        kind: "system",
+        durationSeconds: 5,
+        speechSeconds: 2,
+        units: 1,
+        replacements: 1,
+        detectedSpeech: true,
+      },
+    ],
+    voiceprint: { enabled: true, matched: true, score: 0.81, sampleCount: 2 },
+    models: { base: "ai-sage/GigaAM-v3", donor: "nvidia/parakeet-tdt-0.6b-v3" },
+    warnings: [],
+  });
+
+  expect(fields.mode).toBe("speakers");
+  expect(fields.speakers?.map((speaker) => speaker.label)).toEqual(["Вы", "Гость 1"]);
+  expect(fields.callQuality?.replacements).toBe(2);
+  expect(fields.callQuality?.voiceprint).toEqual({
+    enabled: true,
+    matched: true,
+    score: 0.81,
+  });
+  expect(fields.callQuality?.tracks.map((track) => track.kind)).toEqual(["mic", "system"]);
+  expect(fields.callQuality?.warnings).toBeUndefined();
+});
+
+test("keeps quality warnings only when present", () => {
+  const fields = qualityCallHistoryFields({
+    text: "Вы: текст",
+    speakers: [{ id: "call_user", label: "Вы" }],
+    segments: [{ start: 0, end: 1, speakerId: "call_user", speakerLabel: "Вы", text: "текст" }],
+    tracks: [
+      {
+        kind: "mic",
+        durationSeconds: 1,
+        speechSeconds: 1,
+        units: 1,
+        replacements: 0,
+        detectedSpeech: true,
+      },
+    ],
+    voiceprint: { enabled: true, matched: false, sampleCount: 0 },
+    models: { base: "ai-sage/GigaAM-v3", donor: "nvidia/parakeet-tdt-0.6b-v3" },
+    warnings: ["Голосовой профиль не записан"],
+  });
+
+  expect(fields.callQuality?.warnings).toEqual(["Голосовой профиль не записан"]);
+});
+
+test("localizes stable quality speaker ids for the transcript", () => {
+  const result = localizeQualityCallResult({
+    text: "",
+    speakers: [
+      { id: "call_user", label: "Вы" },
+      { id: "call_guest_1", label: "Гость 1" },
+    ],
+    segments: [
+      { start: 0, end: 2, speakerId: "call_user", speakerLabel: "Вы", text: "Привет" },
+      {
+        start: 3,
+        end: 5,
+        speakerId: "call_guest_1",
+        speakerLabel: "Гость 1",
+        text: "Здравствуйте",
+      },
+    ],
+    tracks: [],
+    voiceprint: { enabled: true, matched: true, sampleCount: 1 },
+    models: { base: "ai-sage/GigaAM-v3", donor: "nvidia/parakeet-tdt-0.6b-v3" },
+    warnings: [],
+  });
+
+  expect(result.text).toBe("[00:00:00] Вы: Привет\n[00:00:03] Гость 1: Здравствуйте");
 });

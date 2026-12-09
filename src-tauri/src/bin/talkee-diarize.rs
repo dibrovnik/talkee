@@ -2,6 +2,7 @@
 compile_error!("talkee supports macOS only");
 
 use hound::WavReader;
+use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -20,6 +21,15 @@ const SEGMENTATION_FILE: &str = "pyannote-segmentation-3.0.int8.onnx";
 const EMBEDDING_FILE: &str = "nemo_en_titanet_small.onnx";
 const SEGMENTATION_URL: &str = "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.int8.onnx";
 const EMBEDDING_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx";
+const VOICEPRINT_MODEL_ID: &str = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced";
+const VOICEPRINT_FILE: &str = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx";
+const VOICEPRINT_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx";
+const MIN_VOICEPRINT_BYTES: u64 = 1_000_000;
+const SHERPA_ONNX_VERSION: &str = "2.0.3";
+// FastClusteringConfig.threshold is a cosine *distance*: larger values merge
+// more clusters. 0.9 joined distinct speakers in real recordings; the library
+// default (0.5) is the safe starting point for 2–6 participants.
+const CLUSTER_THRESHOLD: f64 = 0.5;
 const MAX_REQUEST_BYTES: usize = 1024 * 1024 * 1024;
 const PORTABLE_PYTHON_VERSION: &str = "3.12.13";
 const PORTABLE_PYTHON_RELEASE: &str = "20260510";
@@ -42,7 +52,7 @@ embedding = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
     debug=False,
     provider="cpu",
 )
-clustering = sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.9)
+clustering = sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5)
 config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
     segmentation=segmentation,
     embedding=embedding,
@@ -55,11 +65,20 @@ sherpa_onnx.OfflineSpeakerDiarization(config)
 
 const SHERPA_PYTHON_DIARIZATION_SCRIPT: &str = r#"
 import array
+import json
+import math
 import sys
 import wave
+
 import sherpa_onnx
 
+MIN_SPEECH_SECONDS = 1.5
+MAX_EMBEDDING_SECONDS = 60.0
+
 segmentation_model, embedding_model, wav_path = sys.argv[1], sys.argv[2], sys.argv[3]
+voiceprint_model = sys.argv[4] if len(sys.argv) > 4 else "-"
+compute_embeddings = len(sys.argv) > 5 and sys.argv[5] == "1"
+
 with wave.open(wav_path, "rb") as wav:
     if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != 16000:
         raise RuntimeError("Diarization expects mono 16-bit 16 kHz WAV")
@@ -82,21 +101,133 @@ embedding = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
     debug=False,
     provider="cpu",
 )
-clustering = sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.9)
+clustering = sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5)
 config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
     segmentation=segmentation,
     embedding=embedding,
     clustering=clustering,
+    min_duration_on=0.3,
+    min_duration_off=0.5,
 )
 diarizer = sherpa_onnx.OfflineSpeakerDiarization(config)
 result = diarizer.process(samples)
+
+turns = []
+cluster_spans = {}
 for segment in result.sort_by_start_time():
     speaker = str(segment.speaker)
     if speaker.isdigit():
         speaker = f"SPEAKER_{int(speaker):02d}"
     elif not speaker.upper().startswith("SPEAKER_"):
         speaker = f"SPEAKER_{speaker}"
-    print(f"{float(segment.start):.3f} -- {float(segment.end):.3f} {speaker.upper()}", flush=True)
+    speaker = speaker.upper()
+    start = float(segment.start)
+    end = float(segment.end)
+    turns.append({"type": "turn", "start": start, "end": end, "speakerId": speaker})
+    cluster_spans.setdefault(speaker, []).append((start, end))
+
+for turn in turns:
+    print("TALKEE_JSON " + json.dumps(turn), flush=True)
+
+if compute_embeddings and voiceprint_model != "-":
+    extractor_config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+        model=voiceprint_model,
+        num_threads=1,
+        debug=False,
+        provider="cpu",
+    )
+    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(extractor_config)
+    for speaker, spans in sorted(cluster_spans.items()):
+        speech_seconds = sum(max(0.0, end - start) for start, end in spans)
+        if speech_seconds < MIN_SPEECH_SECONDS:
+            continue
+        chunk = array.array("f")
+        remaining = MAX_EMBEDDING_SECONDS
+        for start, end in spans:
+            if remaining <= 0:
+                break
+            take = min(max(0.0, end - start), remaining)
+            if take <= 0:
+                continue
+            begin = max(0, int(start * 16000))
+            finish = min(len(samples), int((start + take) * 16000))
+            if finish > begin:
+                chunk.extend(samples[begin:finish])
+                remaining -= take
+        if len(chunk) < int(MIN_SPEECH_SECONDS * 16000):
+            continue
+        stream = extractor.create_stream()
+        stream.accept_waveform(sample_rate=16000, waveform=chunk)
+        stream.input_finished()
+        if not extractor.is_ready(stream):
+            continue
+        vector = extractor.compute(stream)
+        norm = math.sqrt(sum(value * value for value in vector))
+        if not vector or not math.isfinite(norm) or norm <= 1e-6:
+            continue
+        vector = [value / norm for value in vector]
+        print(
+            "TALKEE_JSON "
+            + json.dumps(
+                {
+                    "type": "speaker",
+                    "id": speaker,
+                    "embedding": vector,
+                    "speechSeconds": speech_seconds,
+                }
+            ),
+            flush=True,
+        )
+"#;
+
+const SHERPA_PYTHON_EMBEDDING_SCRIPT: &str = r#"
+import array
+import json
+import math
+import sys
+import wave
+
+import sherpa_onnx
+
+model_path, wav_path = sys.argv[1], sys.argv[2]
+with wave.open(wav_path, "rb") as wav:
+    if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != 16000:
+        raise RuntimeError("Embedding expects mono 16-bit 16 kHz WAV")
+    pcm = array.array("h")
+    pcm.frombytes(wav.readframes(wav.getnframes()))
+
+if sys.byteorder == "big":
+    pcm.byteswap()
+
+samples = array.array("f", (max(-1.0, min(1.0, sample / 32768.0)) for sample in pcm))
+extractor_config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+    model=model_path,
+    num_threads=1,
+    debug=False,
+    provider="cpu",
+)
+extractor = sherpa_onnx.SpeakerEmbeddingExtractor(extractor_config)
+stream = extractor.create_stream()
+stream.accept_waveform(sample_rate=16000, waveform=samples)
+stream.input_finished()
+if not extractor.is_ready(stream):
+    raise RuntimeError("Audio is too short for a speaker embedding")
+vector = extractor.compute(stream)
+norm = math.sqrt(sum(value * value for value in vector))
+if not vector or not math.isfinite(norm) or norm <= 1e-6:
+    raise RuntimeError("Speaker embedding is empty")
+vector = [value / norm for value in vector]
+print(
+    json.dumps(
+        {
+            "embedding": vector,
+            "dim": len(vector),
+            "modelId": "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced",
+            "durationSeconds": float(len(samples)) / 16000.0,
+        }
+    ),
+    flush=True,
+)
 "#;
 
 struct RuntimeConfig {
@@ -129,6 +260,50 @@ struct SpeakerTurn {
     start: f64,
     end: f64,
     speaker_id: String,
+}
+
+#[derive(Debug, Clone)]
+struct SpeakerEmbedding {
+    id: String,
+    embedding: Vec<f32>,
+    speech_seconds: f64,
+}
+
+#[derive(Debug, Default)]
+struct DiarizationOutput {
+    turns: Vec<SpeakerTurn>,
+    speakers: Vec<SpeakerEmbedding>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+enum SherpaJsonLine {
+    #[serde(rename = "turn")]
+    Turn {
+        start: f64,
+        end: f64,
+        #[serde(rename = "speakerId")]
+        speaker_id: String,
+    },
+    #[serde(rename = "speaker")]
+    Speaker {
+        id: String,
+        embedding: Vec<f32>,
+        #[serde(rename = "speechSeconds", default)]
+        speech_seconds: f64,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmbeddingOutput {
+    embedding: Vec<f32>,
+    #[serde(default)]
+    dim: usize,
+    #[serde(default)]
+    model_id: String,
+    #[serde(default)]
+    duration_seconds: f64,
 }
 
 const PORTABLE_PYTHON_ASSETS: &[PortablePythonAsset] = &[
@@ -290,7 +465,8 @@ fn route_request(request: &HttpRequest, config: &RuntimeConfig) -> (u16, String)
             json!({
                 "status": "ok",
                 "runtime": SERVER_NAME,
-                "engine": "sherpa-onnx"
+                "engine": "sherpa-onnx",
+                "api_version": 2
             })
             .to_string(),
         ),
@@ -306,13 +482,18 @@ fn route_request(request: &HttpRequest, config: &RuntimeConfig) -> (u16, String)
             .to_string(),
         ),
         ("POST", "/v1/audio/diarization") => match diarize(request, config) {
-            Ok(turns) => (
+            Ok(output) => (
                 200,
                 json!({
-                    "segments": turns.into_iter().map(|turn| json!({
+                    "segments": output.turns.into_iter().map(|turn| json!({
                         "start": turn.start,
                         "end": turn.end,
                         "speakerId": turn.speaker_id
+                    })).collect::<Vec<_>>(),
+                    "speakers": output.speakers.into_iter().map(|speaker| json!({
+                        "id": speaker.id,
+                        "embedding": speaker.embedding,
+                        "speechSeconds": speaker.speech_seconds
                     })).collect::<Vec<_>>()
                 })
                 .to_string(),
@@ -320,6 +501,35 @@ fn route_request(request: &HttpRequest, config: &RuntimeConfig) -> (u16, String)
             Err((status, message)) => (
                 status,
                 json!({ "error": { "message": message, "type": "local_diarization_error" } })
+                    .to_string(),
+            ),
+        },
+        ("POST", "/v1/audio/embedding") => match extract_embedding(request, config) {
+            Ok(output) => {
+                let dim = if output.dim == 0 {
+                    output.embedding.len()
+                } else {
+                    output.dim
+                };
+                let model_id = if output.model_id.trim().is_empty() {
+                    VOICEPRINT_MODEL_ID.to_string()
+                } else {
+                    output.model_id.clone()
+                };
+                (
+                    200,
+                    json!({
+                        "embedding": output.embedding,
+                        "dim": dim,
+                        "modelId": model_id,
+                        "durationSeconds": output.duration_seconds
+                    })
+                    .to_string(),
+                )
+            }
+            Err((status, message)) => (
+                status,
+                json!({ "error": { "message": message, "type": "local_voiceprint_error" } })
                     .to_string(),
             ),
         },
@@ -368,6 +578,14 @@ fn segmentation_path(config: &RuntimeConfig) -> PathBuf {
 
 fn embedding_path(config: &RuntimeConfig) -> PathBuf {
     model_dir(config).join(EMBEDDING_FILE)
+}
+
+fn voiceprint_dir(config: &RuntimeConfig) -> PathBuf {
+    config.models_dir.join(VOICEPRINT_MODEL_ID)
+}
+
+fn voiceprint_path(config: &RuntimeConfig) -> PathBuf {
+    voiceprint_dir(config).join(VOICEPRINT_FILE)
 }
 
 fn marker_path(config: &RuntimeConfig) -> PathBuf {
@@ -430,6 +648,59 @@ fn install_model(config: &RuntimeConfig, requested: &str) -> Result<String, (u16
     Ok(MODEL_ID.to_string())
 }
 
+fn ensure_voiceprint_model(config: &RuntimeConfig) -> Result<(), (u16, String)> {
+    let path = voiceprint_path(config);
+    if path
+        .metadata()
+        .map(|metadata| metadata.len() >= MIN_VOICEPRINT_BYTES)
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+
+    let dir = voiceprint_dir(config);
+    fs::create_dir_all(&dir).map_err(|err| {
+        (
+            500,
+            format!("Не удалось подготовить папку модели голоса: {}", err),
+        )
+    })?;
+    let temp_path = path.with_extension("download");
+    let mut response = reqwest::blocking::get(VOICEPRINT_URL)
+        .and_then(|response| response.error_for_status())
+        .map_err(|err| (502, format!("Не удалось скачать модель голоса: {}", err)))?;
+    let mut file = fs::File::create(&temp_path)
+        .map_err(|err| (500, format!("Не удалось сохранить модель голоса: {}", err)))?;
+    std::io::copy(&mut response, &mut file).map_err(|err| {
+        let _ = fs::remove_file(&temp_path);
+        (502, format!("Не удалось записать модель голоса: {}", err))
+    })?;
+    file.flush().map_err(|err| {
+        let _ = fs::remove_file(&temp_path);
+        (
+            500,
+            format!("Не удалось завершить запись модели голоса: {}", err),
+        )
+    })?;
+    let size = temp_path
+        .metadata()
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if size < MIN_VOICEPRINT_BYTES {
+        let _ = fs::remove_file(&temp_path);
+        return Err((
+            502,
+            "Скачанная модель голоса повреждена или слишком мала.".to_string(),
+        ));
+    }
+    fs::rename(&temp_path, &path).map_err(|err| {
+        let _ = fs::remove_file(&temp_path);
+        (500, format!("Не удалось установить модель голоса: {}", err))
+    })?;
+    eprintln!("{} voiceprint model installed: {} bytes", SERVER_NAME, size);
+    Ok(())
+}
+
 fn download_file_if_missing(url: &str, path: &Path, label: &str) -> Result<(), (u16, String)> {
     if path.is_file() {
         return Ok(());
@@ -481,7 +752,7 @@ fn delete_model(config: &RuntimeConfig, requested: &str) -> Result<String, (u16,
 fn diarize(
     request: &HttpRequest,
     config: &RuntimeConfig,
-) -> Result<Vec<SpeakerTurn>, (u16, String)> {
+) -> Result<DiarizationOutput, (u16, String)> {
     let multipart = parse_multipart(request)?;
     let requested_model = multipart
         .fields
@@ -501,6 +772,19 @@ fn diarize(
         return Err((404, format!("Модель «{}» ещё не скачана.", MODEL_ID)));
     }
     validate_wav_mono_16k(&multipart.file)?;
+    let with_embeddings = multipart
+        .fields
+        .get("embeddings")
+        .map(|value| {
+            matches!(
+                value.trim().to_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false);
+    if with_embeddings {
+        ensure_voiceprint_model(config)?;
+    }
 
     let input_path = unique_temp_path("diarization-input", "wav");
     fs::write(&input_path, &multipart.file).map_err(|err| {
@@ -509,7 +793,27 @@ fn diarize(
             format!("Не удалось сохранить WAV для diarization: {}", err),
         )
     })?;
-    let result = run_sherpa_diarization(config, &input_path);
+    let result = run_sherpa_diarization(config, &input_path, with_embeddings);
+    let _ = fs::remove_file(&input_path);
+    result
+}
+
+fn extract_embedding(
+    request: &HttpRequest,
+    config: &RuntimeConfig,
+) -> Result<EmbeddingOutput, (u16, String)> {
+    let multipart = parse_multipart(request)?;
+    validate_wav_mono_16k(&multipart.file)?;
+    ensure_voiceprint_model(config)?;
+
+    let input_path = unique_temp_path("voiceprint-input", "wav");
+    fs::write(&input_path, &multipart.file).map_err(|err| {
+        (
+            500,
+            format!("Не удалось сохранить WAV для голосового профиля: {}", err),
+        )
+    })?;
+    let result = run_embedding_script(config, &input_path);
     let _ = fs::remove_file(&input_path);
     result
 }
@@ -517,20 +821,23 @@ fn diarize(
 fn run_sherpa_diarization(
     config: &RuntimeConfig,
     input_path: &Path,
-) -> Result<Vec<SpeakerTurn>, (u16, String)> {
-    if let Some(binary) = resolve_sherpa_binary() {
-        return run_sherpa_binary_diarization(config, input_path, &binary);
+    with_embeddings: bool,
+) -> Result<DiarizationOutput, (u16, String)> {
+    if !with_embeddings {
+        if let Some(binary) = resolve_sherpa_binary() {
+            return run_sherpa_binary_diarization(config, input_path, &binary);
+        }
     }
 
     ensure_sherpa_runtime(config)?;
-    run_sherpa_python_diarization(config, input_path)
+    run_sherpa_python_diarization(config, input_path, with_embeddings)
 }
 
 fn run_sherpa_binary_diarization(
     config: &RuntimeConfig,
     input_path: &Path,
     binary: &Path,
-) -> Result<Vec<SpeakerTurn>, (u16, String)> {
+) -> Result<DiarizationOutput, (u16, String)> {
     let output = Command::new(binary)
         .arg(format!(
             "--segmentation.pyannote-model={}",
@@ -540,7 +847,9 @@ fn run_sherpa_binary_diarization(
             "--embedding.model={}",
             embedding_path(config).to_string_lossy()
         ))
-        .arg("--clustering.cluster-threshold=0.9")
+        .arg(format!(
+            "--clustering.cluster-threshold={CLUSTER_THRESHOLD}"
+        ))
         .arg(input_path)
         .output()
         .map_err(|err| {
@@ -569,11 +878,7 @@ fn run_sherpa_binary_diarization(
         .lines()
         .filter_map(parse_sherpa_turn_line)
         .collect::<Vec<_>>();
-    turns.sort_by(|a, b| {
-        a.start
-            .partial_cmp(&b.start)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    sort_turns(&mut turns);
     if turns.is_empty() {
         return Err((
             500,
@@ -581,7 +886,10 @@ fn run_sherpa_binary_diarization(
         ));
     }
 
-    Ok(turns)
+    Ok(DiarizationOutput {
+        turns,
+        speakers: Vec::new(),
+    })
 }
 
 fn resolve_sherpa_binary() -> Option<PathBuf> {
@@ -623,6 +931,40 @@ fn ensure_sherpa_runtime(config: &RuntimeConfig) -> Result<(), (u16, String)> {
     ))
 }
 
+/// Prepares the sherpa-onnx Python environment without requiring the
+/// diarization models. Voice enrollment may happen before diarization is
+/// installed; the embedding endpoint only needs the CAM++ file.
+fn ensure_sherpa_python_env(config: &RuntimeConfig) -> Result<(), (u16, String)> {
+    let venv_dir = config.data_dir.join("sherpa-onnx-venv");
+    prepare_sherpa_venv(&venv_dir)?;
+    let python = venv_python_path(&venv_dir);
+    if python_imports_sherpa(&python) {
+        return Ok(());
+    }
+
+    let _ = fs::remove_dir_all(&venv_dir);
+    prepare_sherpa_venv(&venv_dir)?;
+    if python_imports_sherpa(&python) {
+        return Ok(());
+    }
+
+    Err((
+        500,
+        "sherpa-onnx установлен, но Python runtime для голосового профиля не запускается."
+            .to_string(),
+    ))
+}
+
+fn python_imports_sherpa(python: &Path) -> bool {
+    Command::new(python)
+        .args(["-c", "import sherpa_onnx"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
 fn command_runs(path: &Path, args: &[&str]) -> bool {
     Command::new(path)
         .args(args)
@@ -636,7 +978,8 @@ fn command_runs(path: &Path, args: &[&str]) -> bool {
 fn run_sherpa_python_diarization(
     config: &RuntimeConfig,
     input_path: &Path,
-) -> Result<Vec<SpeakerTurn>, (u16, String)> {
+    with_embeddings: bool,
+) -> Result<DiarizationOutput, (u16, String)> {
     let venv_dir = config.data_dir.join("sherpa-onnx-venv");
     let python = venv_python_path(&venv_dir);
     let script_path = unique_temp_path("sherpa-diarization", "py");
@@ -647,11 +990,18 @@ fn run_sherpa_python_diarization(
         )
     })?;
 
+    let voiceprint = if with_embeddings {
+        voiceprint_path(config)
+    } else {
+        PathBuf::from("-")
+    };
     let output = Command::new(&python)
         .arg(&script_path)
         .arg(segmentation_path(config))
         .arg(embedding_path(config))
         .arg(input_path)
+        .arg(&voiceprint)
+        .arg(if with_embeddings { "1" } else { "0" })
         .output()
         .map_err(|err| {
             (
@@ -677,23 +1027,140 @@ fn run_sherpa_python_diarization(
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut turns = stdout
-        .lines()
-        .filter_map(parse_sherpa_turn_line)
-        .collect::<Vec<_>>();
-    turns.sort_by(|a, b| {
-        a.start
-            .partial_cmp(&b.start)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    if turns.is_empty() {
+    let parsed = parse_sherpa_output(&stdout);
+    if parsed.turns.is_empty() {
         return Err((
             500,
             "sherpa-onnx diarization не вернул сегменты говорящих.".to_string(),
         ));
     }
+    Ok(parsed)
+}
 
-    Ok(turns)
+fn run_embedding_script(
+    config: &RuntimeConfig,
+    input_path: &Path,
+) -> Result<EmbeddingOutput, (u16, String)> {
+    ensure_sherpa_python_env(config)?;
+    let venv_dir = config.data_dir.join("sherpa-onnx-venv");
+    let python = venv_python_path(&venv_dir);
+    let script_path = unique_temp_path("sherpa-voiceprint", "py");
+    fs::write(&script_path, SHERPA_PYTHON_EMBEDDING_SCRIPT).map_err(|err| {
+        (
+            500,
+            format!("Не удалось подготовить Python voiceprint script: {}", err),
+        )
+    })?;
+
+    let output = Command::new(&python)
+        .arg(&script_path)
+        .arg(voiceprint_path(config))
+        .arg(input_path)
+        .output()
+        .map_err(|err| {
+            (
+                500,
+                format!(
+                    "Не удалось запустить Python voiceprint runtime «{}»: {}",
+                    python.display(),
+                    err
+                ),
+            )
+        });
+    let _ = fs::remove_file(&script_path);
+    let output = output?;
+
+    if !output.status.success() {
+        return Err((
+            500,
+            format!(
+                "Голосовой профиль завершился с ошибкой: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut parsed = stdout
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<EmbeddingOutput>(line.trim()).ok())
+        .ok_or_else(|| (500, "Voiceprint runtime не вернул embedding.".to_string()))?;
+    normalize_embedding(&mut parsed.embedding);
+    if parsed.embedding.is_empty() {
+        return Err((
+            500,
+            "Voiceprint runtime вернул пустой embedding.".to_string(),
+        ));
+    }
+    if parsed.dim == 0 {
+        parsed.dim = parsed.embedding.len();
+    }
+    Ok(parsed)
+}
+
+fn parse_sherpa_output(stdout: &str) -> DiarizationOutput {
+    let mut output = DiarizationOutput::default();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(json_line) = trimmed.strip_prefix("TALKEE_JSON ") {
+            match serde_json::from_str::<SherpaJsonLine>(json_line) {
+                Ok(SherpaJsonLine::Turn {
+                    start,
+                    end,
+                    speaker_id,
+                }) if end > start && !speaker_id.trim().is_empty() => {
+                    output.turns.push(SpeakerTurn {
+                        start,
+                        end,
+                        speaker_id: speaker_id.trim().to_uppercase(),
+                    });
+                }
+                Ok(SherpaJsonLine::Speaker {
+                    id,
+                    embedding,
+                    speech_seconds,
+                }) if !id.trim().is_empty() && !embedding.is_empty() => {
+                    let mut embedding = embedding;
+                    normalize_embedding(&mut embedding);
+                    output.speakers.push(SpeakerEmbedding {
+                        id: id.trim().to_uppercase(),
+                        embedding,
+                        speech_seconds,
+                    });
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if let Some(turn) = parse_sherpa_turn_line(trimmed) {
+            output.turns.push(turn);
+        }
+    }
+    sort_turns(&mut output.turns);
+    output
+}
+
+fn sort_turns(turns: &mut [SpeakerTurn]) {
+    turns.sort_by(|a, b| {
+        a.start
+            .partial_cmp(&b.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+}
+
+fn normalize_embedding(embedding: &mut [f32]) {
+    let norm = embedding
+        .iter()
+        .map(|value| f64::from(*value) * f64::from(*value))
+        .sum::<f64>()
+        .sqrt();
+    if norm <= f64::EPSILON {
+        return;
+    }
+    for value in embedding {
+        *value = (f64::from(*value) / norm) as f32;
+    }
 }
 
 fn validate_sherpa_python_runtime(config: &RuntimeConfig, python: &Path) -> bool {
@@ -798,8 +1265,9 @@ fn create_sherpa_venv(venv_dir: &Path, force_portable_python: bool) -> Result<()
 }
 
 fn install_sherpa_dependencies(venv_python: &Path) -> Result<(), String> {
+    let package = format!("sherpa-onnx=={}", SHERPA_ONNX_VERSION);
     let output = Command::new(venv_python)
-        .args(["-m", "pip", "install", "--upgrade", "pip", "sherpa-onnx"])
+        .args(["-m", "pip", "install", "--upgrade", "pip", &package])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -1267,4 +1735,47 @@ fn percent_decode(value: &str) -> String {
     }
 
     String::from_utf8_lossy(&decoded).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_json_turns_and_cluster_embeddings() {
+        let stdout = concat!(
+            "TALKEE_JSON {\"type\":\"turn\",\"start\":0.0,\"end\":1.2,\"speakerId\":\"SPEAKER_00\"}\n",
+            "TALKEE_JSON {\"type\":\"turn\",\"start\":1.5,\"end\":2.0,\"speakerId\":\"SPEAKER_01\"}\n",
+            "TALKEE_JSON {\"type\":\"speaker\",\"id\":\"SPEAKER_00\",\"embedding\":[3.0,4.0],\"speechSeconds\":9.5}\n",
+        );
+        let parsed = parse_sherpa_output(stdout);
+        assert_eq!(parsed.turns.len(), 2);
+        assert_eq!(parsed.speakers.len(), 1);
+        assert_eq!(parsed.speakers[0].speech_seconds, 9.5);
+        assert!((parsed.speakers[0].embedding[0] - 0.6).abs() < 1e-6);
+        assert!((parsed.speakers[0].embedding[1] - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ignores_malformed_json_and_keeps_old_binary_lines() {
+        let stdout = concat!(
+            "TALKEE_JSON {\"type\":\"speaker\"\n",
+            "0.100 -- 2.300 SPEAKER_03\n",
+        );
+        let parsed = parse_sherpa_output(stdout);
+        assert_eq!(parsed.turns.len(), 1);
+        assert_eq!(parsed.turns[0].speaker_id, "SPEAKER_03");
+        assert!(parsed.speakers.is_empty());
+    }
+
+    #[test]
+    fn sorts_turns_by_start_time() {
+        let stdout = concat!(
+            "TALKEE_JSON {\"type\":\"turn\",\"start\":5.0,\"end\":6.0,\"speakerId\":\"SPEAKER_01\"}\n",
+            "TALKEE_JSON {\"type\":\"turn\",\"start\":1.0,\"end\":2.0,\"speakerId\":\"SPEAKER_00\"}\n",
+        );
+        let parsed = parse_sherpa_output(stdout);
+        assert_eq!(parsed.turns[0].start, 1.0);
+        assert_eq!(parsed.turns[1].start, 5.0);
+    }
 }

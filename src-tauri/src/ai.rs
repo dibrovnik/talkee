@@ -891,6 +891,38 @@ async fn transcribe_audio_bytes(
     Ok(response)
 }
 
+/// Recognizes one ready WAV unit with a concrete local model.
+///
+/// Quality call transcription runs this helper twice per speaker turn: once for
+/// the GigaAM base and once for the Parakeet donor. It deliberately reuses the
+/// normal request path so runtime startup, model fallback, local WAV conversion
+/// and proxy policy stay identical to file transcription.
+pub(crate) async fn transcribe_local_wav_text(
+    app: AppHandle,
+    req: &TranscribeRequest,
+    audio_bytes: Vec<u8>,
+) -> Result<String, String> {
+    let result = transcribe_audio_bytes_internal(
+        app,
+        req,
+        audio_bytes,
+        "talkee-call-quality-unit.wav".to_string(),
+        "audio/wav".to_string(),
+        SttRequestOptions {
+            require_segments: false,
+            segment_offset_seconds: 0.0,
+            client_profile: stt_client_profile(true),
+            allow_vocabulary_hints: false,
+        },
+    )
+    .await?;
+    Ok(if result.raw.trim().is_empty() {
+        result.cleaned
+    } else {
+        result.raw
+    })
+}
+
 async fn transcribe_audio_bytes_internal(
     app: AppHandle,
     req: &TranscribeRequest,

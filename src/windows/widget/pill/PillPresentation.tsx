@@ -87,6 +87,7 @@ interface PillPresentationProps {
   lockedRecording: boolean;
   displayCallState: WidgetCallState;
   callError: string;
+  callProgress: FileTranscriptionProgress | null;
   callBubbleDisabled: boolean;
   handleCallBubbleClick: () => void;
   liveTranslationVisible: boolean;
@@ -123,6 +124,7 @@ export function PillPresentation({
   lockedRecording,
   displayCallState,
   callError,
+  callProgress,
   callBubbleDisabled,
   handleCallBubbleClick,
   liveTranslationVisible,
@@ -279,6 +281,7 @@ export function PillPresentation({
             <CallBubble
               state={displayCallState}
               error={callError}
+              progress={callProgress}
               disabled={callBubbleDisabled}
               onClick={handleCallBubbleClick}
               onPointerDown={handleDragPointerDown}
@@ -471,6 +474,7 @@ function FileDropPill({
 function CallBubble({
   state,
   error,
+  progress,
   disabled,
   onClick,
   onPointerDown,
@@ -480,6 +484,7 @@ function CallBubble({
 }: DragHandlers & {
   state: WidgetCallState;
   error: string;
+  progress?: FileTranscriptionProgress | null;
   disabled: boolean;
   onClick: () => void;
 }): ReactNode {
@@ -490,12 +495,17 @@ function CallBubble({
   const isSuccess = state === "success";
   const isError = state === "error";
   const copyIconColor = "rgba(255,255,255,0.72)";
+  const progressPercent =
+    isProcessing && progress ? getFileTranscriptionPercent(progress.status, progress) : null;
+  const progressMessage = isProcessing ? progress?.message?.trim() : "";
   const title = isError
     ? error || t("widget.callBubble.error")
     : isStarting
       ? t("widget.callBubble.requestingAccess")
       : isProcessing
-        ? t("widget.callBubble.transcribing")
+        ? progressMessage
+          ? `${t("widget.callBubble.transcribing")} · ${progressMessage}`
+          : t("widget.callBubble.transcribing")
         : isSuccess
           ? t("widget.callBubble.ready")
           : isRecording
@@ -545,7 +555,11 @@ function CallBubble({
         }}
       >
         {isStarting || isProcessing ? (
-          <IconLoader2 className="loading-soft-icon" size={iconSize} stroke={2.2} />
+          isProcessing && progressPercent !== null && progressPercent > 0 ? (
+            <span style={{ fontSize: 9, fontWeight: 700, lineHeight: 1 }}>{progressPercent}%</span>
+          ) : (
+            <IconLoader2 className="loading-soft-icon" size={iconSize} stroke={2.2} />
+          )
         ) : isSuccess ? (
           <IconCheck size={iconSize} stroke={2.6} />
         ) : isError ? (

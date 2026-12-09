@@ -1,4 +1,4 @@
-import * as Select from "@radix-ui/react-select";
+import * as AnimateSelect from "@animate-ui/react/primitives/radix-ui/select";
 import type { CSSProperties, ReactElement } from "react";
 
 import { type Icon, IconCheck, IconChevronDown } from "../lib/icons";
@@ -21,7 +21,11 @@ export interface SelectMenuProps {
   style?: CSSProperties;
 }
 
-/** Radix owns focus, type-ahead and dismissal; native lists use PopUpButton. */
+/**
+ * Animate UI select: the trigger is a regular field, the list scales in on a
+ * spring. Radix owns focus, type-ahead and dismissal. Native lists use
+ * PopUpButton.
+ */
 export function SelectMenu({
   value,
   options,
@@ -35,33 +39,33 @@ export function SelectMenu({
   const current = options.find((option) => option.value === value);
 
   return (
-    <Select.Root
+    <AnimateSelect.Root
       value={current ? `option:${value}` : ""}
       onValueChange={(next) => onChange(next.slice("option:".length))}
       disabled={disabled}
     >
-      <Select.Trigger
+      <AnimateSelect.Trigger
         className={["ui-button", "ui-select-trigger", className ?? ""].filter(Boolean).join(" ")}
         aria-label={ariaLabel}
         style={style}
       >
-        <Select.Value placeholder={placeholder ?? value}>
+        <AnimateSelect.Value placeholder={placeholder ?? value}>
           <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             {current?.icon ? <current.icon size={16} aria-hidden="true" /> : null}
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {current?.label ?? placeholder ?? value}
             </span>
           </span>
-        </Select.Value>
-        <Select.Icon>
+        </AnimateSelect.Value>
+        <AnimateSelect.Icon>
           <IconChevronDown size={14} aria-hidden="true" />
-        </Select.Icon>
-      </Select.Trigger>
-      <Select.Portal>
-        <Select.Content className="ui-select-content" position="popper" sideOffset={6}>
-          <Select.Viewport>
+        </AnimateSelect.Icon>
+      </AnimateSelect.Trigger>
+      <AnimateSelect.Portal>
+        <AnimateSelect.Content className="ui-select-content" position="popper" sideOffset={6}>
+          <AnimateSelect.Viewport>
             {options.map((option) => (
-              <Select.Item
+              <AnimateSelect.Item
                 key={option.value}
                 value={`option:${option.value}`}
                 textValue={option.label}
@@ -69,19 +73,19 @@ export function SelectMenu({
               >
                 {option.icon ? <option.icon size={16} aria-hidden="true" /> : null}
                 <span style={{ flex: 1, minWidth: 0 }}>
-                  <Select.ItemText>{option.label}</Select.ItemText>
+                  <AnimateSelect.ItemText>{option.label}</AnimateSelect.ItemText>
                   {option.description ? (
                     <span className="ui-select-option__description">{option.description}</span>
                   ) : null}
                 </span>
-                <Select.ItemIndicator>
+                <AnimateSelect.ItemIndicator>
                   <IconCheck size={16} aria-hidden="true" />
-                </Select.ItemIndicator>
-              </Select.Item>
+                </AnimateSelect.ItemIndicator>
+              </AnimateSelect.Item>
             ))}
-          </Select.Viewport>
-        </Select.Content>
-      </Select.Portal>
-    </Select.Root>
+          </AnimateSelect.Viewport>
+        </AnimateSelect.Content>
+      </AnimateSelect.Portal>
+    </AnimateSelect.Root>
   );
 }

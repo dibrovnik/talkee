@@ -1,12 +1,25 @@
+import "./lib/devPreview";
 import { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import "./index.css";
+import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { I18nProvider } from "./lib/i18n";
 import { applySavedTheme, applyThemePreference } from "./lib/theme";
-import { SettingsApp } from "./windows/settings/SettingsApp";
+import { ToastProvider } from "./ui/ToastProvider";
 import { Widget } from "./windows/widget/Widget";
 import { WidgetNoticeOverlay } from "./windows/widget/WidgetNoticeOverlay";
-import { WidgetTextOverlay } from "./windows/widget/WidgetTextOverlay";
+
+const SettingsApp = lazy(() =>
+  import("./windows/settings/SettingsApp").then((module) => ({
+    default: module.SettingsApp,
+  })),
+);
+
+const WidgetTextOverlay = lazy(() =>
+  import("./windows/widget/WidgetTextOverlay").then((module) => ({
+    default: module.WidgetTextOverlay,
+  })),
+);
 
 const DevGallery = import.meta.env.DEV
   ? lazy(() => import("./ui/Gallery").then((module) => ({ default: module.Gallery })))
@@ -61,11 +74,18 @@ if (isDevGallery && DevGallery) {
   ReactDOM.createRoot(rootElement).render(
     <I18nProvider>
       {isSettings ? (
-        <SettingsApp />
+        <AppErrorBoundary>
+          <Suspense fallback={null}>
+            <SettingsApp />
+          </Suspense>
+          <ToastProvider />
+        </AppErrorBoundary>
       ) : isWidgetNotice ? (
         <WidgetNoticeOverlay />
       ) : isWidgetText ? (
-        <WidgetTextOverlay />
+        <Suspense fallback={null}>
+          <WidgetTextOverlay />
+        </Suspense>
       ) : (
         <Widget />
       )}

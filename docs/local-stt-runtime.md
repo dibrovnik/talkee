@@ -16,6 +16,18 @@ Only Nemotron advertises native streaming; GigaAM and Whisper large-v3-turbo run
 batch models in this runtime, and the file pipeline keeps the 25-second window for
 the GigaAM RNNT model (`local_file_transcription_segment_seconds`).
 
+The runtime keeps up to four model instances of the active file. Each concurrent
+stream (for example call microphone + system preview, or a file job while a live
+preview runs) receives its own idle instance; a fifth simultaneous stream fails
+with `model busy` instead of corrupting an active one. Extra instances are loaded
+lazily only when every existing instance is busy. Idle unloading waits until all
+instances are free.
+
+For Russian calls the final transcript prefers an installed batch model
+(GigaAM v3, then Whisper large-v3-turbo) while Nemotron remains the live preview
+model. No model is downloaded or selected automatically; the preference only
+uses models already installed and explicitly chosen languages.
+
 The runtime registry itself is not trimmed: the resolver still maps earlier values —
 runtime ids (`whisper-small`), GGUF file names (`whisper-small-q4_k.gguf`,
 `gigaam-v3-e2e-rnnt-Q4_K_M.gguf`) and Hugging Face ids (`Qwen/Qwen3-ASR-0.6B`,

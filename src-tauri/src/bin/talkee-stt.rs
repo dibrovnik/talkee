@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use transcribe_cpp::{
@@ -761,11 +762,23 @@ struct ModelCacheKey {
     modified: Option<SystemTime>,
 }
 
-/// Single-slot cache that keeps the most recently used model loaded.
+/// transcribe.cpp allows one active stream per loaded model instance. Call
+/// capture opens microphone and system streams at the same time, so the cache
+/// keeps a small pool of independent instances of the same file instead of
+/// failing the second channel with "model busy".
+const MAX_MODEL_INSTANCES: usize = 4;
+
+struct ModelSlot<T> {
+    model: Arc<T>,
+    busy: Arc<AtomicBool>,
+}
+
+/// Small pool that keeps the most recently used model loaded and hands each
+/// concurrent stream its own model instance.
 struct ModelCache<T> {
     key: Option<ModelCacheKey>,
     label: Option<String>,
-    model: Option<Arc<T>>,
+    slots: Vec<ModelSlot<T>>,
     last_used: Instant,
 }
 
@@ -774,7 +787,7 @@ impl<T> Default for ModelCache<T> {
         Self {
             key: None,
             label: None,
-            model: None,
+            slots: Vec::new(),
             last_used: Instant::now(),
         }
     }
@@ -785,8 +798,22 @@ impl<T> ModelCache<T> {
         Self::default()
     }
 
-    /// Return the cached model when it matches `path`/mtime, otherwise load a new
-    /// one through `loader` and replace the cache entry.
+    fn try_acquire_idle(&self) -> Option<CachedModel<T>> {
+        for slot in &self.slots {
+            if !slot.busy.swap(true, Ordering::AcqRel) {
+                return Some(CachedModel {
+                    model: Arc::clone(&slot.model),
+                    load_ms: 0,
+                    from_cache: true,
+                    lease: Some(Arc::clone(&slot.busy)),
+                });
+            }
+        }
+        None
+    }
+
+    /// Return an idle cached model when it matches `path`/mtime. When every
+    /// loaded instance is streaming, load one more instance up to the cap.
     fn get_or_load<F>(
         &mut self,
         path: &Path,
@@ -803,51 +830,76 @@ impl<T> ModelCache<T> {
                 .ok(),
         };
 
-        if self.key.as_ref() == Some(&key) {
-            if let Some(model) = &self.model {
-                self.last_used = Instant::now();
-                return Ok(CachedModel {
-                    model: Arc::clone(model),
-                    load_ms: 0,
-                    from_cache: true,
-                });
-            }
+        if self.key.as_ref() != Some(&key) {
+            self.key = Some(key);
+            self.label = Some(label.to_string());
+            self.slots.clear();
+        }
+        self.last_used = Instant::now();
+
+        if let Some(cached) = self.try_acquire_idle() {
+            return Ok(cached);
+        }
+        if self.slots.len() >= MAX_MODEL_INSTANCES {
+            return Err(
+                "model busy: все экземпляры модели заняты потоковым распознаванием".to_string(),
+            );
         }
 
+        let concurrent = !self.slots.is_empty();
         let started = Instant::now();
         let loaded = loader(path)?;
         let load_ms = started.elapsed().as_millis();
+        if concurrent {
+            eprintln!(
+                "{} loaded additional concurrent model instance={} load_ms={} slots={}",
+                SERVER_NAME,
+                label,
+                load_ms,
+                self.slots.len() + 1
+            );
+        }
 
         let model = Arc::new(loaded);
-        self.key = Some(key);
-        self.label = Some(label.to_string());
-        self.model = Some(Arc::clone(&model));
-        self.last_used = Instant::now();
+        let busy = Arc::new(AtomicBool::new(true));
+        self.slots.push(ModelSlot {
+            model: Arc::clone(&model),
+            busy: Arc::clone(&busy),
+        });
 
         Ok(CachedModel {
             model,
             load_ms,
             from_cache: false,
+            lease: Some(busy),
         })
     }
 
     /// `(loaded_model, last_used_secs)` for the loaded model, or `None` when idle.
     fn status(&self) -> Option<(String, u64)> {
         let label = self.label.as_ref()?;
-        self.model.as_ref()?;
+        self.slots.first()?;
         Some((label.clone(), self.last_used.elapsed().as_secs()))
     }
 
     /// Drop the model when it has been idle for at least `max_idle`, returning
-    /// the path of the unloaded model.
+    /// the path of the unloaded model. A live stream keeps every instance busy,
+    /// so unloading never interrupts it.
     fn unload_if_idle(&mut self, max_idle: Duration) -> Option<PathBuf> {
-        self.model.as_ref()?;
-        if self.last_used.elapsed() < max_idle {
+        if self.slots.is_empty() {
+            return None;
+        }
+        if self.last_used.elapsed() < max_idle
+            || self
+                .slots
+                .iter()
+                .any(|slot| slot.busy.load(Ordering::Acquire))
+        {
             return None;
         }
 
         let path = self.key.as_ref().map(|key| key.path.clone());
-        self.model = None;
+        self.slots.clear();
         self.key = None;
         self.label = None;
         path
@@ -858,6 +910,16 @@ struct CachedModel<T> {
     model: Arc<T>,
     load_ms: u128,
     from_cache: bool,
+    /// Released when the request (or the whole live stream) finishes.
+    lease: Option<Arc<AtomicBool>>,
+}
+
+impl<T> Drop for CachedModel<T> {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease.take() {
+            lease.store(false, Ordering::Release);
+        }
+    }
 }
 
 static MODEL_CACHE: OnceLock<Mutex<ModelCache<Model>>> = OnceLock::new();
@@ -2251,6 +2313,7 @@ mod tests {
             .expect("first load");
         assert!(!first.from_cache);
         assert_eq!(*first.model, 7);
+        drop(first);
 
         let second = cache
             .get_or_load(&path, "m", |_| {
@@ -2287,6 +2350,59 @@ mod tests {
 
         let _ = fs::remove_file(&first_path);
         let _ = fs::remove_file(&second_path);
+    }
+
+    #[test]
+    fn model_cache_serves_concurrent_leases_from_separate_instances() {
+        let path = unique_cache_path("concurrent");
+        fs::write(&path, b"model").expect("write");
+        let mut cache = ModelCache::<u32>::new();
+        let mut loads = 0;
+
+        let first = cache
+            .get_or_load(&path, "m", |_| {
+                loads += 1;
+                Ok(1u32)
+            })
+            .expect("first lease");
+        let second = cache
+            .get_or_load(&path, "m", |_| {
+                loads += 1;
+                Ok(2u32)
+            })
+            .expect("second lease");
+
+        assert!(!second.from_cache);
+        assert_eq!(*first.model, 1);
+        assert_eq!(*second.model, 2);
+        assert_eq!(loads, 2);
+
+        drop(first);
+        drop(second);
+        let reused = cache
+            .get_or_load(&path, "m", |_| {
+                loads += 1;
+                Ok(3u32)
+            })
+            .expect("reused lease");
+        assert!(reused.from_cache);
+        assert_eq!(loads, 2);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn model_cache_never_unloads_an_active_lease() {
+        let path = unique_cache_path("busy");
+        fs::write(&path, b"model").expect("write");
+        let mut cache = ModelCache::<u32>::new();
+
+        let lease = cache.get_or_load(&path, "m", |_| Ok(5u32)).expect("lease");
+        assert!(cache.unload_if_idle(Duration::ZERO).is_none());
+        drop(lease);
+        assert_eq!(cache.unload_if_idle(Duration::ZERO), Some(path.clone()));
+
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

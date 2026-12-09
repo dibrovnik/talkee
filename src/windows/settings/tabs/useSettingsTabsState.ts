@@ -10,7 +10,6 @@ import { type AppSettings, getSettings, saveSettings } from "../../../lib/store"
 import {
   type AdapterTestStatus,
   type ApiAdapterId,
-  isLocalSttEndpoint,
   KNOWN_LOCAL_MODEL_OPTIONS,
   LOCAL_STT_MODEL_DOWNLOAD_PROGRESS_EVENT,
   LOCAL_STT_PRESET_ENDPOINT,
@@ -46,6 +45,7 @@ export function useSettingsTabsState(type: "model" | "style") {
   );
   const [pendingDeleteModel, setPendingDeleteModel] = useState<LocalModelOption | null>(null);
   const [localInstalledModels, setLocalInstalledModels] = useState<string[]>([]);
+  const [installedModelBytes, setInstalledModelBytes] = useState<Record<string, number>>({});
   const [localTranslators, setLocalTranslators] = useState<Record<string, LocalTranslatorInfo>>({});
   const [apiAdapterTestStates, setApiAdapterTestStates] = useState<
     Partial<Record<ApiAdapterId, { status: AdapterTestStatus; message: string }>>
@@ -67,7 +67,7 @@ export function useSettingsTabsState(type: "model" | "style") {
   }, []);
 
   const refreshLocalInstalledModels = useCallback(async () => {
-    if (!settings || type !== "model" || !isLocalSttEndpoint(settings.whisperEndpoint)) {
+    if (!settings || type !== "model") {
       return;
     }
 
@@ -75,16 +75,19 @@ export function useSettingsTabsState(type: "model" | "style") {
       const result = await invoke<{
         success: boolean;
         models: string[];
+        installed_model_bytes?: Record<string, number>;
         message: string;
       }>("list_stt_models", {
         req: {
           api_key: settings.apiKey || "",
           whisper_api_key: settings.whisperApiKey || null,
-          whisper_endpoint: settings.whisperEndpoint || LOCAL_STT_PRESET_ENDPOINT,
+          whisper_endpoint: LOCAL_STT_PRESET_ENDPOINT,
           local_models_dir: settings.localModelsDir || null,
         },
       });
 
+      if (!result.success) return;
+      setInstalledModelBytes(result.installed_model_bytes ?? {});
       const confirmedInstalledModels = result.models || [];
       for (const modelId of confirmedInstalledModels) {
         optimisticLocalInstalledModelsRef.current.delete(modelId);
@@ -291,16 +294,19 @@ export function useSettingsTabsState(type: "model" | "style") {
     };
   }, []);
 
-  const update = (patch: Partial<AppSettings>) => {
+  const update = (
+    patch: Partial<AppSettings> | ((settings: AppSettings) => Partial<AppSettings>),
+  ) => {
     setSettings((prev) => {
       const base = prev ?? settings;
       if (!base) {
         return prev;
       }
-      const next = { ...base, ...patch };
+      const changes = typeof patch === "function" ? patch(base) : patch;
+      const next = { ...base, ...changes };
       settingsSaveQueueRef.current = settingsSaveQueueRef.current
         .catch(() => {})
-        .then(() => saveSettings(next))
+        .then(() => saveSettings(changes))
         .then(() => {
           emit(SETTINGS_UPDATED_EVENT).catch(() => {});
         });
@@ -339,6 +345,7 @@ export function useSettingsTabsState(type: "model" | "style") {
     setPendingDeleteModel,
     localInstalledModels,
     setLocalInstalledModels,
+    installedModelBytes,
     localTranslators,
     setLocalTranslators,
     apiAdapterTestStates,

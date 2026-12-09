@@ -397,6 +397,21 @@ fn history_list_entry(entry: &Value) -> Value {
         ),
     );
 
+    if history_entry_source(entry) == "call" {
+        if let Some(brief) = entry
+            .get("summaries")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items.iter().find(|item| {
+                    item.get("promptId").and_then(Value::as_str) == Some("automatic-call-brief")
+                })
+            })
+            .and_then(|summary| summary.get("text").and_then(Value::as_str))
+        {
+            item.insert("callBrief".to_string(), Value::String(brief.to_string()));
+        }
+    }
+
     for key in ["status", "errorMessage", "fileName", "mode"] {
         if let Some(value) = string_field(entry, key) {
             item.insert(key.to_string(), Value::String(value));

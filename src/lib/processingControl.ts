@@ -4,7 +4,7 @@ import { notifyForegroundActivity } from "./foregroundActivity";
 import { HISTORY_UPDATED_EVENT } from "./hotkeyEvents";
 import { tn } from "./i18n";
 import { logError, logInfo } from "./logger";
-import { addHistoryEntry, type HistoryEntry, updateHistoryEntry } from "./store";
+import { addHistoryEntry, getHistory, type HistoryEntry, updateHistoryEntry } from "./store";
 
 // Cancellation registry for in-flight transcription jobs. Lives in the widget
 // process (where all transcription runs). The history table in the Settings
@@ -116,6 +116,14 @@ export async function cancelProcessing(entryId: string): Promise<boolean> {
   }
   if (item.cancelled) {
     return true; // already cancelling — ignore extra clicks
+  }
+
+  // The history row can lag behind the pipeline: a job may have just finished
+  // while the UI still shows "processing". Never overwrite a completed result
+  // with the stale "interrupted" snapshot in that case.
+  const stored = (await getHistory()).find((entry) => entry.id === entryId);
+  if (stored?.status !== "processing") {
+    return false;
   }
 
   item.cancelled = true;

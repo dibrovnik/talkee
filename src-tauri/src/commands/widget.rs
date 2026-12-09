@@ -688,7 +688,11 @@ pub async fn show_widget_text_overlay(
         is_new_text_overlay_request(opened_request.as_deref(), request_id.as_deref())
     };
 
-    if text_display_is_ticker() {
+    let ticker = text_display_is_ticker();
+    let needs_copy_window = payload.status == "error"
+        && payload.source_text.is_empty()
+        && !payload.translated_text.is_empty();
+    if ticker && !needs_copy_window {
         if let Some(win) = app.get_webview_window(TEXT_WINDOW_LABEL) {
             let _ = win.hide();
         }
@@ -702,13 +706,20 @@ pub async fn show_widget_text_overlay(
         return Ok(());
     }
 
+    if ticker {
+        let _ = app.emit_to(
+            "widget",
+            TEXT_EVENT,
+            Option::<WidgetTextOverlayPayload>::None,
+        );
+    }
     let widget_window = app
         .get_webview_window("widget")
         .ok_or_else(|| "Widget window not found".to_string())?;
     let text_window = ensure_widget_text_window(&app)?;
     let was_visible = text_window.is_visible().unwrap_or(false);
 
-    if opens_new_request {
+    if opens_new_request || !was_visible {
         position_widget_text_window(
             &widget_window,
             &text_window,
@@ -720,7 +731,7 @@ pub async fn show_widget_text_overlay(
 
     app.emit_to(TEXT_WINDOW_LABEL, TEXT_EVENT, payload)
         .map_err(|e| e.to_string())?;
-    if opens_new_request && !was_visible {
+    if !was_visible {
         text_window.show().map_err(|e| e.to_string())?;
     }
     if opens_new_request {

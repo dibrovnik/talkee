@@ -1,4 +1,4 @@
-import { getVersion } from "@tauri-apps/api/app";
+import { Highlight, HighlightItem } from "@animate-ui/react/primitives/effects/highlight";
 import { emit, listen } from "@tauri-apps/api/event";
 import type { CSSProperties, ReactElement } from "react";
 import { useEffect, useState } from "react";
@@ -41,6 +41,7 @@ import { watchThemePreference } from "../../lib/theme";
 import { Gallery } from "../../ui/Gallery";
 import { SidebarItem } from "../../ui/SidebarItem";
 import { Spinner } from "../../ui/Spinner";
+import { toast } from "../../ui/toast";
 import {
   isSettingsTab,
   resolveInitialSettingsTab,
@@ -187,6 +188,7 @@ export function SettingsApp(): ReactElement {
     import.meta.env.DEV && initialQuery.get("onboarding") === "1" ? 1 : 0,
   );
   const [activeTab, setActiveTab] = useState<Tab>(resolveInitialTab);
+  const [modelsOpened, setModelsOpened] = useState(activeTab === "model");
   const [correctionSourceId, setCorrectionSourceId] = useState<string | null>(
     new URLSearchParams(window.location.search).get("tab") === "vocabulary"
       ? new URLSearchParams(window.location.search).get("resultId")
@@ -201,15 +203,6 @@ export function SettingsApp(): ReactElement {
   const [navigationNonce, setNavigationNonce] = useState(0);
   const [showPermissions, setShowPermissions] = useState<boolean | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState<string | null>(null);
-
-  useEffect(() => {
-    void getVersion()
-      .then(setAppVersion)
-      .catch((error) => {
-        void logError("SETTINGS_APP", `Failed to read app version: ${String(error)}`);
-      });
-  }, []);
 
   useEffect(() => {
     const syncTheme = async (reload = false): Promise<void> => {
@@ -264,6 +257,7 @@ export function SettingsApp(): ReactElement {
         );
         setShowPermissions(false);
         setLoadError(t("settingsApp.loadError"));
+        toast.error(t("settingsApp.loadError"));
       });
   }, []);
 
@@ -331,6 +325,7 @@ export function SettingsApp(): ReactElement {
   const viewportWidth = useViewportWidth();
 
   useEffect(() => {
+    if (activeTab === "model") setModelsOpened(true);
     document.querySelector("main")?.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [activeTab]);
 
@@ -419,30 +414,27 @@ export function SettingsApp(): ReactElement {
                     )}
                   </div>
                 )}
-                {group.map((tab) => (
-                  <SidebarItem
-                    key={tab.id}
-                    icon={tab.icon}
-                    label={t(tab.labelKey)}
-                    active={activeTab === tab.id}
-                    onClick={() => setActiveTab(tab.id)}
-                  />
-                ))}
+                <Highlight
+                  mode="parent"
+                  controlledItems
+                  value={group.some((tab) => tab.id === activeTab) ? activeTab : null}
+                  transition={{ type: "spring", stiffness: 620, damping: 46 }}
+                  className="ui-sidebar-highlight"
+                  containerClassName="ui-sidebar-highlight-container"
+                >
+                  {group.map((tab) => (
+                    <HighlightItem key={tab.id} value={tab.id} asChild>
+                      <SidebarItem
+                        icon={tab.icon}
+                        label={t(tab.labelKey)}
+                        active={activeTab === tab.id}
+                        onClick={() => setActiveTab(tab.id)}
+                      />
+                    </HighlightItem>
+                  ))}
+                </Highlight>
               </nav>
             ))}
-            {appVersion && (
-              <div
-                title={t("settingsApp.version", { version: appVersion })}
-                style={{
-                  padding: "0 12px",
-                  color: "var(--label-2)",
-                  fontSize: "var(--fs-caption)",
-                  flexShrink: 0,
-                }}
-              >
-                {t("settingsApp.version", { version: appVersion })}
-              </div>
-            )}
           </aside>
 
           <div
@@ -468,8 +460,13 @@ export function SettingsApp(): ReactElement {
                 // keep their size.
                 padding: `0 ${mainGutter}px ${workspaceBottomGutter(viewportWidth)}px`,
                 minHeight: 0,
-                overflowY: isChatActive ? "hidden" : "auto",
+                // Always reserve the scrollbar channel: switching between short
+                // and long tabs must not shift the reading column sideways.
+                // Chat scrolls inside its own viewport, so the outer channel
+                // stays present but empty instead of disappearing.
+                overflowY: "scroll",
                 overflowX: "hidden",
+                scrollbarGutter: "stable both-edges",
                 position: "relative",
               }}
             >
@@ -543,8 +540,8 @@ export function SettingsApp(): ReactElement {
                   >
                     <SettingsTab />
                   </div>
-                  {activeTab === "model" && (
-                    <div className="ui-workspace-page">
+                  {(modelsOpened || activeTab === "model") && (
+                    <div className="ui-workspace-page" hidden={activeTab !== "model"}>
                       <SettingsTabs type="model" />
                     </div>
                   )}

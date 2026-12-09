@@ -1,9 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type ReactElement, useRef, useState } from "react";
-
-import { ModelCardDisclosureButton } from "../../../components/ModelCardDisclosureButton";
+import { ModelRow } from "../../../components/LocalSttModelCard";
 import { useI18n } from "../../../lib/i18n";
-import { IconBolt, IconBroadcast, IconCheck } from "../../../lib/icons";
+import { IconBolt, IconCheck } from "../../../lib/icons";
 import {
   hasVerifiedRealtimeCapability,
   REALTIME_TRANSLATION_ADAPTERS,
@@ -13,15 +12,19 @@ import {
 import type { ApiAdapterSettings, AppSettings } from "../../../lib/store";
 import { Badge } from "../../../ui/Badge";
 import { Button } from "../../../ui/Button";
-import { FormSection } from "../../../ui/FormSection";
-import { PopUpButton } from "../../../ui/PopUpButton";
 import { SecureField } from "../../../ui/SecureField";
+import { SelectMenu } from "../../../ui/SelectMenu";
 import { Spinner } from "../../../ui/Spinner";
 import { TextField } from "../../../ui/TextField";
+import { toast } from "../../../ui/toast";
 
 const CUSTOM_MODEL = "__custom_model__";
 type TestStatus = "idle" | "testing" | "success" | "error";
 
+/**
+ * Realtime translation adapters as flat rows inside the translation surface.
+ * The owning section provides the border; expansion uses the shared row.
+ */
 export function RealtimeTranslationModels({
   settings,
   update,
@@ -69,10 +72,11 @@ export function RealtimeTranslationModels({
     const adapter = REALTIME_TRANSLATION_ADAPTERS.find((item) => item.id === id);
     const values = settings.translationAdapters[id];
     if (!adapter || !values?.apiKey.trim() || !values.model.trim()) {
-      setStatuses((current) => ({
-        ...current,
-        [id]: { status: "error", message: t("models.test.needKeyAndModel") },
-      }));
+      const message = t("modelsExtra.translation.needConfig");
+      setStatuses((current) => ({ ...current, [id]: { status: "error", message } }));
+      toast.error(adapter?.name || t("modelsExtra.translation.testFailed"), {
+        description: message,
+      });
       return;
     }
 
@@ -120,90 +124,151 @@ export function RealtimeTranslationModels({
       });
       setDirtyAdapters((current) => ({ ...current, [id]: false }));
       setStatuses((current) => ({ ...current, [id]: { status: "success" } }));
+      toast.success(t("modelsExtra.translation.test", { name: adapter.name }));
     } catch (error) {
       if ((editRevisionsRef.current[id] || 0) !== testedRevision) {
         setStatuses((current) => ({ ...current, [id]: { status: "idle" } }));
         return;
       }
+      const message = error instanceof Error ? error.message : String(error);
       setStatuses((current) => ({
         ...current,
-        [id]: {
-          status: "error",
-          message: error instanceof Error ? error.message : String(error),
-        },
+        [id]: { status: "error", message },
       }));
+      toast.error(t("modelsExtra.translation.testFailed", { name: adapter.name }), {
+        description: message,
+      });
     }
   };
 
   return (
-    <FormSection title={t("models.translation.title")} footer={t("models.translation.desc")}>
-      {REALTIME_TRANSLATION_ADAPTERS.map((adapter) => {
-        const id = adapter.id as RealtimeTranslationAdapterId;
-        const values = settings.translationAdapters[id] || {
-          apiKey: "",
-          model: adapter.recommendedModel,
-          endpoint: "",
-        };
-        const verified = !dirtyAdapters[id] && hasVerifiedRealtimeCapability(adapter, values);
-        const isSelected = settings.selectedTranslationAdapter === id && verified;
-        const status = statuses[id]?.status || (verified ? "success" : "idle");
-        const isExpanded = expanded === id;
-        const knownModel = adapter.models.some((model) => model.id === values.model);
-        const selectValue = knownModel ? values.model : CUSTOM_MODEL;
-        const statusLabel = isSelected
-          ? t("models.adapterStatus.selected")
-          : status === "testing"
-            ? t("models.adapterStatus.testing")
-            : status === "success"
-              ? t("models.adapterStatus.ready")
-              : status === "error"
-                ? t("models.adapterStatus.error")
-                : t("models.adapterStatus.readyToTest");
-        const statusVariant =
-          isSelected || status === "success"
-            ? "success"
-            : status === "error"
-              ? "danger"
-              : "neutral";
-        const canTest =
-          status !== "testing" && Boolean(values.apiKey.trim()) && Boolean(values.model.trim());
+    <div className="models-subsection">
+      <div className="models-subsection__head">
+        <div className="models-subsection__title-block">
+          <div className="models-subsection__title">{t("modelsExtra.translation.models")}</div>
+          <div className="models-subsection__desc">{t("modelsExtra.translation.modelsDesc")}</div>
+        </div>
+      </div>
 
-        return (
-          <FormSection
-            key={id}
-            nested
-            title={
-              <>
-                <span className="ui-form-section__heading">{adapter.name}</span>
-                <Badge variant={statusVariant} title={statuses[id]?.message}>
-                  {statusLabel}
-                </Badge>
-              </>
-            }
-            footer={
-              <>
-                {t("models.translation.desc")}{" "}
-                {t("models.adapter.recommendedModel", { model: adapter.recommendedModel })}
-                {verified ? (
-                  <span className="ui-form-stat">
-                    <IconBroadcast size={14} stroke={1.9} />
-                    {t("models.stat.streaming")}
-                  </span>
-                ) : null}
-              </>
-            }
-            action={
-              <ModelCardDisclosureButton
-                expanded={isExpanded}
-                onToggle={() => setExpanded(isExpanded ? null : id)}
-                label={t(isExpanded ? "mainTab.collapse" : "mainTab.expand")}
-              />
-            }
-          >
-            {isExpanded ? (
-              <>
-                <div className="ui-form-field">
-                  <span className="ui-form-field__label">{t("models.field.apiKey")}</span>
+      <div className="models-rows">
+        {REALTIME_TRANSLATION_ADAPTERS.map((adapter, index) => {
+          const id = adapter.id as RealtimeTranslationAdapterId;
+          const values = settings.translationAdapters[id] || {
+            apiKey: "",
+            model: adapter.recommendedModel,
+            endpoint: "",
+          };
+          const verified = !dirtyAdapters[id] && hasVerifiedRealtimeCapability(adapter, values);
+          const isSelected = settings.selectedTranslationAdapter === id && verified;
+          const status: TestStatus = statuses[id]?.status ?? (verified ? "success" : "idle");
+          const isExpanded = expanded === id;
+          const knownModel = adapter.models.some((model) => model.id === values.model);
+          const selectValue = knownModel ? values.model : CUSTOM_MODEL;
+          const statusLabel = isSelected
+            ? t("modelsExtra.translation.selected")
+            : status === "testing"
+              ? t("modelsExtra.api.action.testing")
+              : status === "success"
+                ? t("modelsExtra.api.status.ready")
+                : status === "error"
+                  ? t("modelsExtra.api.status.error")
+                  : values.apiKey.trim() && values.model.trim()
+                    ? t("modelsExtra.api.status.notTested")
+                    : t("modelsExtra.api.status.needKey");
+          const statusColor =
+            isSelected || status === "success"
+              ? "var(--success)"
+              : status === "error"
+                ? "var(--danger)"
+                : "var(--label-2)";
+          const canTest =
+            status !== "testing" && Boolean(values.apiKey.trim()) && Boolean(values.model.trim());
+
+          return (
+            <ModelRow
+              key={id}
+              initials={id === "gemini" ? "GM" : "AI"}
+              logoHints={[id, adapter.name]}
+              name={adapter.name}
+              description={t(
+                id === "gemini"
+                  ? "modelsExtra.translation.gemini.desc"
+                  : "modelsExtra.translation.openai.desc",
+              )}
+              badges={[
+                {
+                  label: t("modelsExtra.api.streaming"),
+                  muted: true,
+                },
+              ]}
+              meta={values.model || adapter.recommendedModel}
+              statusLabel={statusLabel}
+              statusColor={statusColor}
+              statusTitle={statuses[id]?.message}
+              expanded={isExpanded}
+              onToggle={() => setExpanded(isExpanded ? null : id)}
+              disclosureLabel={t(isExpanded ? "mainTab.collapse" : "mainTab.expand")}
+              revealIndex={index}
+              sideActions={
+                canTest ? (
+                  <Button
+                    className="models-quick-icon"
+                    aria-label={`${t("modelsExtra.api.action.test")}: ${adapter.name}`}
+                    title={t("modelsExtra.api.action.test")}
+                    onClick={() => void test(id)}
+                  >
+                    <IconBolt size={14} stroke={2.2} />
+                  </Button>
+                ) : null
+              }
+              notice={
+                status === "error" && statuses[id]?.message
+                  ? { message: statuses[id]?.message || "", tone: "error" }
+                  : undefined
+              }
+              actions={
+                isSelected ? (
+                  <Badge variant="success">
+                    <IconCheck size={14} stroke={2.5} />
+                    {t("modelsExtra.translation.selected")}
+                  </Badge>
+                ) : (
+                  <>
+                    {verified ? (
+                      <Button
+                        onClick={() => {
+                          update({ selectedTranslationAdapter: id });
+                          toast.success(
+                            t("modelsExtra.translation.selectedToast", {
+                              name: adapter.name,
+                            }),
+                          );
+                        }}
+                      >
+                        <IconCheck size={14} stroke={2.5} />
+                        {t("modelsExtra.api.action.use")}
+                      </Button>
+                    ) : null}
+                    <Button variant="primary" disabled={!canTest} onClick={() => void test(id)}>
+                      {status === "testing" ? (
+                        <>
+                          <Spinner size={14} />
+                          {t("modelsExtra.api.action.testing")}
+                        </>
+                      ) : (
+                        <>
+                          <IconBolt size={14} stroke={2.2} />
+                          {t("models.test.testAndSave")}
+                        </>
+                      )}
+                    </Button>
+                  </>
+                )
+              }
+            >
+              <div className="models-field">
+                <span className="models-field__label">{t("models.field.apiKey")}</span>
+                <div className="models-field__control">
                   <SecureField
                     id={`translation-${id}-key`}
                     value={values.apiKey}
@@ -212,45 +277,52 @@ export function RealtimeTranslationModels({
                     onChange={(event) => patchAdapter(id, { apiKey: event.currentTarget.value })}
                   />
                 </div>
+              </div>
 
-                <div className="ui-form-field">
-                  <span className="ui-form-field__label">{t("models.field.model")}</span>
-                  <PopUpButton
-                    value={selectValue}
-                    ariaLabel={t("models.field.model")}
-                    options={[
-                      ...adapter.models.map((model) => ({
-                        value: model.id,
-                        label: `${model.id} · ${t("models.stat.streaming")}`,
-                      })),
-                      { value: CUSTOM_MODEL, label: t("models.field.customModel") },
-                    ]}
-                    onChange={(value) =>
-                      patchAdapter(id, { model: value === CUSTOM_MODEL ? "" : value })
-                    }
-                  />
-                  {selectValue === CUSTOM_MODEL ? (
-                    <TextField
-                      value={values.model}
-                      aria-label={t("models.field.customModelPlaceholder")}
-                      placeholder={t("models.field.customModelPlaceholder")}
-                      className="ui-textfield--mono"
-                      onChange={(event) => patchAdapter(id, { model: event.currentTarget.value })}
+              <div className="models-field">
+                <span className="models-field__label">{t("modelsExtra.text.model")}</span>
+                <div className="models-field__control">
+                  <div className="models-field__stack">
+                    <SelectMenu
+                      value={selectValue}
+                      ariaLabel={t("modelsExtra.text.model")}
+                      options={[
+                        ...adapter.models.map((model) => ({
+                          value: model.id,
+                          label: model.id,
+                          description: t("modelsExtra.api.streaming"),
+                        })),
+                        { value: CUSTOM_MODEL, label: t("modelsExtra.api.customModel") },
+                      ]}
+                      onChange={(value) =>
+                        patchAdapter(id, { model: value === CUSTOM_MODEL ? "" : value })
+                      }
                     />
-                  ) : null}
-                  <span className="ui-form-hint">
-                    {t("models.field.recommended", { model: adapter.recommendedModel })}
+                    {selectValue === CUSTOM_MODEL ? (
+                      <TextField
+                        value={values.model}
+                        aria-label={t("models.field.customModelPlaceholder")}
+                        placeholder={t("models.field.customModelPlaceholder")}
+                        className="ui-textfield--mono"
+                        onChange={(event) => patchAdapter(id, { model: event.currentTarget.value })}
+                      />
+                    ) : null}
+                  </div>
+                  <span className="models-field__hint">
+                    {t("modelsExtra.api.modelHint", { model: adapter.recommendedModel })}
                   </span>
                 </div>
+              </div>
 
-                <div className="ui-form-field">
-                  <span className="ui-form-field__label">{t("models.field.host")}</span>
+              <div className="models-field">
+                <span className="models-field__label">{t("modelsExtra.text.endpoint")}</span>
+                <div className="models-field__control">
                   <TextField
                     id={`translation-${id}-host`}
                     type="url"
                     value={values.endpoint || ""}
                     className="ui-textfield--mono"
-                    placeholder={t("models.field.hostDefaultPlaceholder", {
+                    placeholder={t("modelsExtra.api.defaultHost", {
                       endpoint: adapter.defaultEndpoint,
                     })}
                     onChange={(event) => patchAdapter(id, { endpoint: event.currentTarget.value })}
@@ -263,34 +335,14 @@ export function RealtimeTranslationModels({
                       {t("models.common.reset")}
                     </Button>
                   ) : (
-                    <span className="ui-form-hint">{t("models.common.optional")}</span>
+                    <span className="models-field__hint">{t("models.common.optional")}</span>
                   )}
                 </div>
-
-                <div className="ui-form-actions">
-                  {isSelected ? (
-                    <Badge variant="success">
-                      <IconCheck size={14} stroke={2.5} />
-                      {t("models.common.selected")}
-                    </Badge>
-                  ) : (
-                    <Button variant="primary" disabled={!canTest} onClick={() => void test(id)}>
-                      {status === "testing" ? (
-                        <Spinner size={14} />
-                      ) : (
-                        <IconBolt size={14} stroke={2.2} />
-                      )}
-                      {status === "testing"
-                        ? t("models.test.checking")
-                        : t("models.test.testAndSave")}
-                    </Button>
-                  )}
-                </div>
-              </>
-            ) : null}
-          </FormSection>
-        );
-      })}
-    </FormSection>
+              </div>
+            </ModelRow>
+          );
+        })}
+      </div>
+    </div>
   );
 }

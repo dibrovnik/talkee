@@ -115,6 +115,10 @@ export async function warmUpLiveDictationRuntime(
   );
 }
 
+export function isStreamingLocalSttModel(model: string | null | undefined): boolean {
+  return STREAMING_LOCAL_STT_MODELS.has((model || "").trim());
+}
+
 export function resolveLocalCallStreamingModel(settings: AppSettings): string | null {
   const selectedModel = (settings.whisperModel || "").trim();
   if (STREAMING_LOCAL_STT_MODELS.has(selectedModel)) {

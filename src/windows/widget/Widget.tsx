@@ -48,7 +48,9 @@ import {
   HISTORY_DELETED_EVENT,
   HISTORY_UPDATED_EVENT,
   PROCESSING_CANCEL_REQUEST_EVENT,
+  PROCESSING_CANCEL_RESULT_EVENT,
   type ProcessingCancelRequestPayload,
+  type ProcessingCancelResultPayload,
   SETTINGS_UPDATED_EVENT,
   TRAY_CALL_ACTION_EVENT,
   WIDGET_RETRY_PROCESSING_EVENT,
@@ -373,6 +375,7 @@ export function Widget(): ReactNode {
       logInfo("CALL_CAPTURE", "Resumed call mic after voice recording");
     }
   }, []);
+  const [pasteDone, setPasteDone] = useState(false);
   const {
     cleanupEnabled,
     state,
@@ -383,6 +386,7 @@ export function Widget(): ReactNode {
     toggleManualRecording,
   } = useWidgetController({
     onVoiceRecordingProcessing: resumeCallMicForVoice,
+    onPasted: () => setPasteDone(true),
     onVoiceRecordingStart: pauseCallMicForVoice,
     onVoiceRecordingStartFailed: resumeCallMicForVoice,
   });
@@ -435,12 +439,10 @@ export function Widget(): ReactNode {
   const [appliedMode, setAppliedMode] = useState<"pill" | "island">("pill");
   const [islandAnchor, setIslandAnchor] = useState<IslandAnchor | null>(null);
   const [islandNotice, setIslandNotice] = useState<IslandNotice | null>(null);
-  const [islandDone, setIslandDone] = useState(false);
   const [islandElapsedMs, setIslandElapsedMs] = useState(0);
   const [textDisplay, setTextDisplay] = useState<"window" | "ticker">("window");
   const [tickerPayload, setTickerPayload] = useState<WidgetTextOverlayState | null>(null);
   const appliedModeRef = useRef(appliedMode);
-  const wasIslandProcessingRef = useRef(false);
   const [callSettings, setCallSettings] = useState<Awaited<ReturnType<typeof getSettings>> | null>(
     null,
   );
@@ -507,6 +509,9 @@ export function Widget(): ReactNode {
       ({ payload }) => {
         const runtime = callTranscriptRuntimeRef.current;
         if (!runtime) return;
+        // Once stop begins, the row is already finalizing. Late partials from
+        // the last audio chunks must not move it back to "recording".
+        if (callStateRef.current !== "recording") return;
         const channel =
           payload.requestId === runtime.micRequestId
             ? "mic"
@@ -549,15 +554,34 @@ export function Widget(): ReactNode {
             systemStartedAt: runtime.channelStartedAt.system,
             duration,
           }),
-          errorMessage:
-            payload.status === "error"
-              ? tn("callCapture.liveUnavailable")
-              : runtime.entry.errorMessage,
         };
+        if (payload.status === "error") {
+          // Never label the whole call as failed because one preview stream is
+          // unavailable: the WAV tracks and the stop-time batch path still run.
+          void logError(
+            "CALL_CAPTURE",
+            `Live call preview channel ${channel} failed: ${payload.message ?? "unknown"}`,
+          );
+        }
 
         if (payload.status !== "partial" || now - runtime.lastUiEmitAt >= 150) {
           runtime.lastUiEmitAt = now;
           void emit(HISTORY_UPDATED_EVENT, runtime.entry);
+        }
+
+        // In ticker mode the floating widget itself becomes the live call line,
+        // so the user sees recognition moving without opening Settings.
+        const liveCallLine = formatCallLiveTranscript(runtime.micText, runtime.systemText)
+          .replace(/\s+/g, " ")
+          .trim();
+        if (liveCallLine) {
+          setTickerPayload({
+            status: "dictating",
+            sourceText: "",
+            translatedText: liveCallLine,
+            targetLanguage: "",
+            requestId: `call:${runtime.entry.id}`,
+          });
         }
 
         const shouldCheckpointDraft =
@@ -588,8 +612,14 @@ export function Widget(): ReactNode {
               startedAtMs: now,
               message: payload.message,
             });
-            await updateHistoryEntry(entrySnapshot);
-            await emit(HISTORY_UPDATED_EVENT, entrySnapshot);
+            // Drafts are already durable in transcript.jsonl and visible through
+            // the in-memory events above. Rewriting the whole history file every
+            // five seconds for both channels would compete with audio capture and
+            // final transcription, so only terminal live states hit history.
+            if (durableStatus !== "draft") {
+              await updateHistoryEntry(entrySnapshot);
+              await emit(HISTORY_UPDATED_EVENT, entrySnapshot);
+            }
           })
           .catch((error) => {
             logError(
@@ -737,21 +767,39 @@ export function Widget(): ReactNode {
         if (!payload?.entryId) {
           return;
         }
-        void cancelProcessing(payload.entryId);
-        // Stop the widget spinner right away for the job it owns.
-        if (payload.entryId === callProcessingIdRef.current) {
-          resetCallProcessingUi();
-        } else if (payload.entryId === fileProcessingIdRef.current) {
-          const job = fileJobsRef.current
-            ?.snapshot()
-            .find(
-              (job) =>
-                (job.request.retryEntryId || job.request.jobId) === payload.entryId &&
-                job.state === "running",
+        void (async () => {
+          const cancelled = await cancelProcessing(payload.entryId);
+          // Tell Settings whether a real job was stopped or the row was simply
+          // stale; when it was stale, the window reloads the finished entry.
+          await emit<ProcessingCancelResultPayload>(PROCESSING_CANCEL_RESULT_EVENT, {
+            entryId: payload.entryId,
+            cancelled,
+          }).catch((error) => {
+            void logError(
+              "PROCESSING",
+              `Failed to publish cancel result: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
             );
-          if (job) fileJobsRef.current?.cancel(job.request.jobId);
-          if (!job) resetFileProcessingUi();
-        }
+          });
+          if (!cancelled) {
+            return;
+          }
+          // Stop the widget spinner right away for the job it owns.
+          if (payload.entryId === callProcessingIdRef.current) {
+            resetCallProcessingUi();
+          } else if (payload.entryId === fileProcessingIdRef.current) {
+            const job = fileJobsRef.current
+              ?.snapshot()
+              .find(
+                (job) =>
+                  (job.request.retryEntryId || job.request.jobId) === payload.entryId &&
+                  job.state === "running",
+              );
+            if (job) fileJobsRef.current?.cancel(job.request.jobId);
+            if (!job) resetFileProcessingUi();
+          }
+        })();
       },
     );
 
@@ -894,6 +942,7 @@ export function Widget(): ReactNode {
     callSessionRef.current = null;
     callTranscriptRuntimeRef.current = null;
     callMicPausedForVoiceRef.current = false;
+    setTickerPayload(null);
     setCallSession(null);
     setCallSettings(null);
     setCallError("");
@@ -930,6 +979,7 @@ export function Widget(): ReactNode {
 
     try {
       setCallError("");
+      setTickerPayload(null);
       setCallState("starting");
       const settings = await getSettings({ reload: true });
       setCallSettings(settings);
@@ -1075,10 +1125,15 @@ export function Widget(): ReactNode {
           label: track.label,
           path: track.path,
         })),
-        errorMessage: session.liveTranscription?.errors.length
-          ? tn("callCapture.liveUnavailable")
-          : undefined,
       };
+      if (session.liveTranscription?.errors.length) {
+        // A failed live preview is non-fatal: the WAV tracks are still being
+        // recorded and the authoritative stop-time transcription will run.
+        void logError(
+          "CALL_CAPTURE",
+          `Live call preview unavailable: ${session.liveTranscription.errors.join("; ")}`,
+        );
+      }
       if (runtime) {
         runtime.entry = recordingEntry;
         runtime.sessionId = session.id;
@@ -1145,6 +1200,7 @@ export function Widget(): ReactNode {
 
     let stoppedSession: CallCaptureSession | null = null;
     let sessionForFailure: CallCaptureSession = callSession;
+    const stopStartedAt = Date.now();
     try {
       setCallState("processing");
       setFileStatus("preparing");
@@ -1211,6 +1267,10 @@ export function Widget(): ReactNode {
         }
       }
       stoppedSession = await stopCallCapture(callSession.id);
+      void logInfo(
+        "CALL_CAPTURE",
+        `Call capture stopped and audio finalized in ${Date.now() - stopStartedAt}ms`,
+      );
       callSessionRef.current = null;
       setTrayRecording(false);
       if (runtime) {
@@ -1239,9 +1299,6 @@ export function Widget(): ReactNode {
             label: track.label,
             path: track.path,
           })),
-          errorMessage: stoppedSession.liveTranscription.errors.length
-            ? tn("callCapture.liveUnavailable")
-            : runtime.entry.errorMessage,
         };
         try {
           await updateHistoryEntry(runtime.entry);
@@ -1279,10 +1336,15 @@ export function Widget(): ReactNode {
 
       callMicPausedForVoiceRef.current = false;
       callTranscriptRuntimeRef.current = null;
+      setTickerPayload(null);
       setCallSession(null);
       setCallSettings(null);
       setFileProgress(null);
 
+      void logInfo(
+        "CALL_CAPTURE",
+        `Call stop pipeline finished in ${Date.now() - stopStartedAt}ms with status=${entry.status}`,
+      );
       if (entry.status === "completed") {
         callMicRuntimeRef.current.reset();
         setLatestCopyText(getCopyableText(entry));
@@ -1374,10 +1436,12 @@ export function Widget(): ReactNode {
         );
       }
 
+      callProcessingIdRef.current = null;
       callMicRuntimeRef.current.dispose();
       callSessionRef.current = null;
       callTranscriptRuntimeRef.current = null;
       callMicPausedForVoiceRef.current = false;
+      setTickerPayload(null);
       setCallError("");
       setCallState("idle");
       setFileStatus(null);
@@ -1721,7 +1785,10 @@ export function Widget(): ReactNode {
 
   const fileDropActive = fileDropState !== "idle";
   const liveTranslationVisible = translationSettings.liveWidgetEnabled;
-  const activeTickerLine = textDisplay === "ticker" ? tickerLine(tickerPayload) : "";
+  // A call always shows its live line, even if the user normally prefers the
+  // larger dictation window for ordinary voice input.
+  const activeTickerLine =
+    textDisplay === "ticker" || callState === "recording" ? tickerLine(tickerPayload) : "";
   const activeTickerLive = tickerPayload ? tickerFollowsTail(tickerPayload.status) : false;
   const showPillTicker = activeTickerLine.length > 0 && !fileDropActive;
   const stackWidth = stackWidthWithTicker(
@@ -1750,7 +1817,7 @@ export function Widget(): ReactNode {
         : "idle",
     callActive: displayCallState === "recording" || displayCallState === "starting",
     notice: islandNotice,
-    done: islandDone,
+    done: pasteDone,
   });
 
   useEffect(() => {
@@ -1878,19 +1945,10 @@ export function Widget(): ReactNode {
   }, [appliedMode, islandNotice, islandVisual, latestCopyText]);
 
   useEffect(() => {
-    if (displayWidgetState === "processing") {
-      wasIslandProcessingRef.current = true;
-      setIslandDone(false);
-      return;
-    }
-    if (!wasIslandProcessingRef.current || displayWidgetState !== "idle") {
-      return;
-    }
-    wasIslandProcessingRef.current = false;
-    setIslandDone(true);
-    const timer = window.setTimeout(() => setIslandDone(false), ISLAND_COPY_VISIBLE_MS);
+    if (!pasteDone) return;
+    const timer = window.setTimeout(() => setPasteDone(false), ISLAND_COPY_VISIBLE_MS);
     return () => window.clearTimeout(timer);
-  }, [displayWidgetState]);
+  }, [pasteDone]);
 
   useEffect(() => {
     if (islandVisual !== "recording" && islandVisual !== "call") {
@@ -2165,6 +2223,7 @@ export function Widget(): ReactNode {
       handleDragPointerUp={handleDragPointerUp}
       cleanupEnabled={cleanupEnabled}
       displayWidgetState={displayWidgetState}
+      pasteDone={pasteDone}
       latestCopyText={latestCopyText}
       toggleManualRecording={toggleManualRecording}
       rememberPasteTargetWindow={rememberPasteTargetWindow}

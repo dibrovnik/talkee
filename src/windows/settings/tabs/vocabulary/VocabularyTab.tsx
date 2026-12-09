@@ -1,6 +1,7 @@
 import { emit, listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "../../../../styles/filters.css";
 import { SETTINGS_UPDATED_EVENT } from "../../../../lib/hotkeyEvents";
 import { useI18n } from "../../../../lib/i18n";
 import { IconBook, IconPencil, IconPlus, IconTrash } from "../../../../lib/icons";
@@ -33,6 +34,8 @@ import { SegmentedControl } from "../../../../ui/SegmentedControl";
 import { SelectMenu } from "../../../../ui/SelectMenu";
 import { TextField } from "../../../../ui/TextField";
 import { Toggle } from "../../../../ui/Toggle";
+import { Tooltip } from "../../../../ui/Tooltip";
+import { toast } from "../../../../ui/toast";
 import { resolveBatchTranscriptionModel } from "../../../widget/services/transcriptionModel";
 import {
   CORRECTION_CAPTURE_EVENT,
@@ -43,6 +46,7 @@ import {
 import { CorrectionDialog } from "./CorrectionDialog";
 import { VocabularyAnalysisPanel } from "./VocabularyAnalysisPanel";
 import { VocabularyCorrectionHotkey } from "./VocabularyCorrectionHotkey";
+import { VocabularyDialog } from "./VocabularyDialog";
 import { VocabularyEditor } from "./VocabularyEditor";
 import { VocabularyImportReview } from "./VocabularyImportReview";
 import { VocabularySuggestions } from "./VocabularySuggestions";
@@ -87,7 +91,6 @@ export function VocabularyTab({
   const [view, setView] = useState<VocabularyView | null>(initialView);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [actionError, setActionError] = useState("");
   const [pane, setPane] = useState<VocabularyPane>("terms");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<TermCategory | "all">("all");
@@ -97,7 +100,6 @@ export function VocabularyTab({
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [review, setReview] = useState<ReviewTarget | null>(null);
-  const [notice, setNotice] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
   const returnFocusRef = useRef<string | null>(null);
 
@@ -191,16 +193,15 @@ export function VocabularyTab({
     const parsed = parseVocabularyError(error);
     logError("VOCABULARY", `${operation} failed: ${parsed.code}`);
     if (parsed.code === "conflict" || parsed.code === "not_found") {
-      setActionError(t("vocabulary.editor.conflict"));
+      toast.error(t("vocabulary.editor.conflict"));
       await refresh();
       return;
     }
-    setActionError(t("vocabulary.saveError", { error: parsed.message }));
+    toast.error(t("vocabulary.saveError", { error: parsed.message }));
   };
 
   const updateConfig = async (patch: VocabularyConfigPatch): Promise<void> => {
     if (!state) return;
-    setActionError("");
     try {
       setView(await client.updateConfig(state.revision, patch));
     } catch (error) {
@@ -211,14 +212,12 @@ export function VocabularyTab({
   const reportPreviewError = (error: unknown, operation: string): void => {
     const parsed = parseVocabularyError(error);
     logError("VOCABULARY", `${operation} failed: ${parsed.code}`);
-    setActionError(t("vocabulary.import.rejected", { error: parsed.message }));
+    toast.error(t("vocabulary.import.rejected", { error: parsed.message }));
   };
 
   const beginOverlay = (action: string): void => {
     returnFocusRef.current = action;
     setPendingDelete(null);
-    setActionError("");
-    setNotice("");
   };
 
   const restoreFocus = (): void => {
@@ -265,8 +264,6 @@ export function VocabularyTab({
   };
 
   const exportVocabulary = async (): Promise<void> => {
-    setActionError("");
-    setNotice("");
     try {
       const path = await save({
         defaultPath: t("vocabulary.export.fileName"),
@@ -274,7 +271,7 @@ export function VocabularyTab({
       });
       if (!path) return;
       const count = await client.exportFile(path);
-      setNotice(t("vocabulary.export.done", { count }));
+      toast.success(t("vocabulary.export.done", { count }));
     } catch (error) {
       await reportAction(error, "export");
     }
@@ -285,21 +282,22 @@ export function VocabularyTab({
     setReview(null);
     if (next) {
       setView(next);
-      if (source === "import") setNotice(t("vocabulary.import.saved"));
+      if (source) toast.success(t("vocabulary.import.saved"));
     }
     restoreFocus();
   };
 
   const saveTerm = async (expectedRevision: number, input: TermInput): Promise<void> => {
     setView(await client.saveTerm(expectedRevision, input));
+    toast.success(t("filtersExtra.termSaved"));
   };
 
   const confirmDelete = async (term: VocabularyTerm): Promise<void> => {
     if (!state) return;
-    setActionError("");
     try {
       setView(await client.deleteTerm(state.revision, term.id));
       setPendingDelete(null);
+      toast.success(t("filtersExtra.termDeleted"), { description: term.canonical });
     } catch (error) {
       await reportAction(error, "delete term");
     }
@@ -308,6 +306,7 @@ export function VocabularyTab({
   const editedTermExists = Boolean(
     editor?.termId && state?.terms.some((term) => term.id === editor.termId),
   );
+  const pendingDeleteTerm = state?.terms.find((term) => term.id === pendingDelete) ?? null;
 
   return (
     <div className="ui-tab" ref={rootRef}>
@@ -376,6 +375,7 @@ export function VocabularyTab({
               description={t("vocabulary.apply.domainDesc")}
               control={
                 <SelectMenu
+                  className="ui-select-field"
                   ariaLabel={t("vocabulary.apply.domain")}
                   value={state.config.activeDomain ?? ""}
                   options={[
@@ -408,45 +408,8 @@ export function VocabularyTab({
             )}
           </FormSection>
 
-          {actionError && (
-            <div className="ui-callout ui-callout--error" role="alert">
-              {actionError}
-            </div>
-          )}
-          {notice && (
-            <div className="ui-callout" role="status">
-              {notice}
-            </div>
-          )}
-
           {pane === "terms" &&
-            (correction ? (
-              <CorrectionDialog
-                capture={correction}
-                client={client}
-                state={state}
-                close={closeCorrection}
-              />
-            ) : review ? (
-              <VocabularyImportReview
-                key={`${review.source}-${review.preview.revision}`}
-                client={client}
-                source={review.source}
-                text={review.text}
-                preview={review.preview}
-                onDone={closeReview}
-              />
-            ) : editor ? (
-              <VocabularyEditor
-                key={editor.termId ?? "new"}
-                term={editor.initial}
-                activeDomain={state.config.activeDomain}
-                currentRevision={revision}
-                removedElsewhere={Boolean(editor.termId) && !editedTermExists}
-                save={saveTerm}
-                close={closeEditor}
-              />
-            ) : state.terms.length === 0 ? (
+            (state.terms.length === 0 ? (
               <div className="ui-empty-state">
                 <div className="ui-empty-state__badge" aria-hidden="true">
                   <IconBook size={20} />
@@ -475,22 +438,27 @@ export function VocabularyTab({
                 </div>
               </div>
             ) : (
-              <FormSection
-                title={t("vocabulary.list.section")}
-                action={
-                  <Button data-vocabulary-action="add" onClick={() => openEditor(null)}>
-                    <IconPlus size={14} aria-hidden="true" /> {t("vocabulary.action.add")}
-                  </Button>
-                }
-              >
-                <div style={{ display: "flex", gap: 8, padding: "8px 0" }}>
+              <section className="ui-panel" aria-label={t("vocabulary.list.section")}>
+                <div className="ui-panel__head">
+                  <h3 className="ui-panel__title">{t("vocabulary.list.section")}</h3>
+                  <div className="ui-panel__actions">
+                    <Button
+                      data-vocabulary-action="add"
+                      variant="primary"
+                      onClick={() => openEditor(null)}
+                    >
+                      <IconPlus size={14} aria-hidden="true" />
+                      {t("vocabulary.action.add")}
+                    </Button>
+                  </div>
+                </div>
+                <div className="ui-toolbar">
                   <TextField
                     type="search"
                     aria-label={t("vocabulary.list.search")}
                     placeholder={t("vocabulary.list.search")}
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    style={{ flex: 1 }}
                   />
                   <SelectMenu
                     ariaLabel={t("vocabulary.editor.category")}
@@ -505,8 +473,26 @@ export function VocabularyTab({
                     onChange={(value) => setCategory(value as TermCategory | "all")}
                   />
                 </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", paddingBottom: 8 }}>
-                  <Button data-vocabulary-action="starter" onClick={() => void openStarter()}>
+                {visibleTerms.length === 0 ? (
+                  <div className="ui-flat-empty">{t("vocabulary.list.noMatches")}</div>
+                ) : (
+                  <ul aria-label={t("vocabulary.list.section")} className="ui-flat-list">
+                    {visibleTerms.map((term) => (
+                      <TermRow
+                        key={term.id}
+                        term={term}
+                        onEdit={() => openEditor(term)}
+                        onAskDelete={() => setPendingDelete(term.id)}
+                      />
+                    ))}
+                  </ul>
+                )}
+                <div className="ui-section-actions">
+                  <Button
+                    className="ui-section-actions__leading"
+                    data-vocabulary-action="starter"
+                    onClick={() => void openStarter()}
+                  >
                     {t("vocabulary.action.starter")}
                   </Button>
                   <Button data-vocabulary-action="import" onClick={() => void openImport()}>
@@ -516,27 +502,7 @@ export function VocabularyTab({
                     {t("vocabulary.action.export")}
                   </Button>
                 </div>
-                {visibleTerms.length === 0 ? (
-                  <p style={{ color: "var(--text-mid)" }}>{t("vocabulary.list.noMatches")}</p>
-                ) : (
-                  <ul
-                    aria-label={t("vocabulary.list.section")}
-                    style={{ listStyle: "none", margin: 0, padding: 0 }}
-                  >
-                    {visibleTerms.map((term) => (
-                      <TermRow
-                        key={term.id}
-                        term={term}
-                        confirming={pendingDelete === term.id}
-                        onEdit={() => openEditor(term)}
-                        onAskDelete={() => setPendingDelete(term.id)}
-                        onCancelDelete={() => setPendingDelete(null)}
-                        onConfirmDelete={() => void confirmDelete(term)}
-                      />
-                    ))}
-                  </ul>
-                )}
-              </FormSection>
+              </section>
             ))}
 
           {pane === "suggestions" && <VocabularySuggestions state={state} client={client} />}
@@ -544,6 +510,92 @@ export function VocabularyTab({
           {pane === "analysis" && (
             <VocabularyAnalysisPanel state={state} client={client} settings={settings} />
           )}
+
+          <VocabularyDialog
+            open={Boolean(editor)}
+            onOpenChange={(next) => {
+              if (!next) closeEditor();
+            }}
+            wide
+            title={t(editor?.termId ? "vocabulary.editor.editTitle" : "vocabulary.editor.newTitle")}
+            description={t("vocabulary.editor.canonicalDesc")}
+          >
+            {editor ? (
+              <VocabularyEditor
+                key={editor.termId ?? "new"}
+                term={editor.initial}
+                activeDomain={state.config.activeDomain}
+                currentRevision={revision}
+                removedElsewhere={Boolean(editor.termId) && !editedTermExists}
+                save={saveTerm}
+                close={closeEditor}
+              />
+            ) : null}
+          </VocabularyDialog>
+
+          <VocabularyDialog
+            open={Boolean(review)}
+            onOpenChange={(next) => {
+              if (!next) closeReview(null);
+            }}
+            wide
+            title={t(
+              review?.source === "starter" ? "vocabulary.starter.title" : "vocabulary.import.title",
+            )}
+            description={t(
+              review?.source === "starter" ? "vocabulary.starter.desc" : "vocabulary.import.desc",
+            )}
+          >
+            {review ? (
+              <VocabularyImportReview
+                key={`${review.source}-${review.preview.revision}`}
+                client={client}
+                source={review.source}
+                text={review.text}
+                preview={review.preview}
+                onDone={closeReview}
+              />
+            ) : null}
+          </VocabularyDialog>
+
+          <VocabularyDialog
+            open={Boolean(pendingDeleteTerm)}
+            onOpenChange={(next) => {
+              if (!next) setPendingDelete(null);
+            }}
+            title={t("filtersExtra.deleteTermTitle")}
+            description={
+              pendingDeleteTerm
+                ? t("vocabulary.delete.confirm", {
+                    term: pendingDeleteTerm.canonical,
+                    count: pendingDeleteTerm.variants.length,
+                  })
+                : ""
+            }
+          >
+            <div className="ui-dialog-actions">
+              <Button onClick={() => setPendingDelete(null)}>
+                {t("vocabulary.action.cancel")}
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  if (pendingDeleteTerm) void confirmDelete(pendingDeleteTerm);
+                }}
+              >
+                {t("vocabulary.action.delete")}
+              </Button>
+            </div>
+          </VocabularyDialog>
+
+          {correction ? (
+            <CorrectionDialog
+              capture={correction}
+              client={client}
+              state={state}
+              close={closeCorrection}
+            />
+          ) : null}
         </>
       )}
     </div>
@@ -552,21 +604,11 @@ export function VocabularyTab({
 
 interface TermRowProps {
   term: VocabularyTerm;
-  confirming: boolean;
   onEdit: () => void;
   onAskDelete: () => void;
-  onCancelDelete: () => void;
-  onConfirmDelete: () => void;
 }
 
-function TermRow({
-  term,
-  confirming,
-  onEdit,
-  onAskDelete,
-  onCancelDelete,
-  onConfirmDelete,
-}: TermRowProps): ReactElement {
+function TermRow({ term, onEdit, onAskDelete }: TermRowProps): ReactElement {
   const { t } = useI18n();
   const rules = activeRuleCount(term);
   const scope = term.scope.domain
@@ -574,53 +616,50 @@ function TermRow({
     : t("vocabulary.scope.global");
 
   return (
-    <li style={{ padding: "10px 0", borderBottom: "1px solid var(--separator)" }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ color: "var(--text-hi)", fontWeight: 500 }}>{term.canonical}</div>
-          <div style={{ color: "var(--text-mid)", display: "flex", gap: 6, flexWrap: "wrap" }}>
+    <li className="ui-flat-row">
+      <div className="ui-flat-row__head">
+        <div className="ui-flat-row__main">
+          <div className="ui-flat-row__title">{term.canonical}</div>
+          <div className="ui-flat-row__meta">
             <span>{t(`vocabulary.category.${term.category}`)}</span>
-            <span aria-hidden="true">·</span>
+            <span className="ui-flat-row__dot" aria-hidden="true">
+              ·
+            </span>
             <span>{scope}</span>
-            <span aria-hidden="true">·</span>
+            <span className="ui-flat-row__dot" aria-hidden="true">
+              ·
+            </span>
             <span>
               {rules > 0
                 ? t("vocabulary.list.rules", { count: rules })
                 : t("vocabulary.list.noRules")}
             </span>
+            {!term.enabled && <Badge>{t("vocabulary.list.disabled")}</Badge>}
+            {term.enabled && term.useAsHint && <Badge>{t("vocabulary.list.hint")}</Badge>}
           </div>
         </div>
-        {!term.enabled && <Badge>{t("vocabulary.list.disabled")}</Badge>}
-        {term.enabled && term.useAsHint && <Badge>{t("vocabulary.list.hint")}</Badge>}
-        <Button
-          data-vocabulary-action={`edit-${term.id}`}
-          aria-label={`${t("vocabulary.action.edit")}: ${term.canonical}`}
-          onClick={onEdit}
-        >
-          <IconPencil size={14} aria-hidden="true" />
-        </Button>
-        <Button
-          aria-label={`${t("vocabulary.action.delete")}: ${term.canonical}`}
-          onClick={onAskDelete}
-        >
-          <IconTrash size={14} aria-hidden="true" />
-        </Button>
-      </div>
-      {confirming && (
-        <div
-          role="alertdialog"
-          aria-label={t("vocabulary.action.delete")}
-          style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}
-        >
-          <span style={{ flex: 1 }}>
-            {t("vocabulary.delete.confirm", { term: term.canonical, count: term.variants.length })}
-          </span>
-          <Button onClick={onCancelDelete}>{t("vocabulary.action.cancel")}</Button>
-          <Button variant="destructive" onClick={onConfirmDelete}>
-            {t("vocabulary.action.delete")}
-          </Button>
+        <div className="ui-flat-row__actions">
+          <Tooltip content={t("vocabulary.action.edit")}>
+            <Button
+              data-vocabulary-action={`edit-${term.id}`}
+              className="ui-icon-button"
+              aria-label={`${t("vocabulary.action.edit")}: ${term.canonical}`}
+              onClick={onEdit}
+            >
+              <IconPencil size={14} aria-hidden="true" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t("vocabulary.action.delete")}>
+            <Button
+              className="ui-icon-button"
+              aria-label={`${t("vocabulary.action.delete")}: ${term.canonical}`}
+              onClick={onAskDelete}
+            >
+              <IconTrash size={14} aria-hidden="true" />
+            </Button>
+          </Tooltip>
         </div>
-      )}
+      </div>
     </li>
   );
 }

@@ -56,6 +56,7 @@ interface UseWidgetRecordingParams {
   hideNotice: () => void;
   stopAndProcessRef: MutableRefObject<() => Promise<void>>;
   onRecordingProcessing?: () => void;
+  onPasted?: () => void;
   onRecordingStart?: () => void;
   onCleanupChoice?: (enabled: boolean) => void;
   onRecordingStartFailed?: () => void;
@@ -109,6 +110,7 @@ export function useWidgetRecording({
   hideNotice,
   stopAndProcessRef,
   onRecordingProcessing,
+  onPasted,
   onRecordingStart,
   onCleanupChoice,
   onRecordingStartFailed,
@@ -630,6 +632,7 @@ export function useWidgetRecording({
         audioStats,
       });
 
+      if (pipelineResult.pasted) onPasted?.();
       if (!pipelineResult.hasTranscription) {
         recordingSettingsRef.current = null;
         runtimeRef.current.reset();
@@ -666,6 +669,7 @@ export function useWidgetRecording({
     clearRecordingLimitTimer,
     dispatch,
     machineRef,
+    onPasted,
     onRecordingProcessing,
     resizeForSettings,
     setStream,

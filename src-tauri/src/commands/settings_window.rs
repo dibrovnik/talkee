@@ -91,6 +91,7 @@ pub async fn set_settings_titlebar_theme(app: AppHandle, theme: String) -> Resul
 
 #[tauri::command]
 pub async fn open_settings(app: AppHandle) -> Result<(), String> {
+    let _ = crate::paste::remember_paste_target_window();
     if let Some(win) = app.get_webview_window("settings") {
         show_and_focus_window(&win);
         return Ok(());
@@ -107,6 +108,7 @@ pub async fn open_settings_tab(
     result_id: Option<String>,
 ) -> Result<(), String> {
     let tab = resolve_settings_tab(&tab).to_string();
+    let _ = crate::paste::remember_paste_target_window();
     if let Some(win) = app.get_webview_window("settings") {
         show_and_focus_window(&win);
         app.emit_to(

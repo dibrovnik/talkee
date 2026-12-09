@@ -19,6 +19,15 @@ export interface IslandLayoutOptions {
 export const TICKER_BAND = 28;
 export const TICKER_MIN_WIDTH = 360;
 
+/**
+ * The island window is a fixed transparent frame (src-tauri/src/notch.rs):
+ * `max(notchWidth + 2 * 140, 440)` wide and `notchHeight + 120` tall. Every
+ * layout below must stay inside it, so the black surface never paints outside
+ * the native window and the transparent frame stays as small as possible.
+ */
+export const ISLAND_WINDOW_SIDE_MARGIN = 140;
+export const ISLAND_WINDOW_NOTICE_RESERVE = 120;
+
 export interface IslandLayout {
   width: number;
   height: number;

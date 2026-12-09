@@ -187,6 +187,7 @@ pub struct LocalTranslatorInfo {
     name: String,
     status: String,
     managed: bool,
+    installed_bytes: Option<u64>,
     message: Option<String>,
 }
 
@@ -274,6 +275,7 @@ fn local_translator_status(
             name: definition.name.to_string(),
             status: "not_installed".to_string(),
             managed: true,
+            installed_bytes: None,
             message: None,
         };
     }
@@ -283,6 +285,14 @@ fn local_translator_status(
         name: definition.name.to_string(),
         status: "ready".to_string(),
         managed: true,
+        installed_bytes: model_dir(app, definition).ok().map(|dir| {
+            definition
+                .model_files
+                .iter()
+                .filter_map(|file| fs::metadata(dir.join(file)).ok())
+                .map(|metadata| metadata.len())
+                .sum()
+        }),
         message: Some(format!(
             "CTranslate2/{}: {}",
             definition.model_label, definition.status_message

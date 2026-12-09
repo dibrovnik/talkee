@@ -1,4 +1,5 @@
 import { type ReactElement, useEffect, useState } from "react";
+import { useI18n } from "../../../../lib/i18n";
 import {
   getHistory,
   type HistoryEntry,
@@ -10,8 +11,12 @@ import {
   type VocabularyState,
   vocabularySourceFingerprint,
 } from "../../../../lib/vocabulary";
-import { Button, FormRow, FormSection, TextField, Toggle } from "../../../../ui";
+import { Button, FormRow, SelectMenu, TextField, Toggle } from "../../../../ui";
+import { toast } from "../../../../ui/toast";
 import type { CorrectionCapture } from "../../../widget/services/vocabularyCorrection";
+import { VocabularyDialog } from "./VocabularyDialog";
+
+const EMPTY_SOURCE = "none";
 
 export interface CorrectionDialogProps {
   capture: CorrectionCapture;
@@ -26,6 +31,7 @@ export function CorrectionDialog({
   state,
   close,
 }: CorrectionDialogProps): ReactElement {
+  const { t } = useI18n();
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [sourceId, setSourceId] = useState(capture.sourceId ?? "");
   const [variant, setVariant] = useState("");
@@ -93,146 +99,171 @@ export function CorrectionDialog({
           .filter(Boolean),
         addRule,
       });
+      toast.success(t("filtersExtra.correctionSaved"));
       close();
     } catch (raw) {
-      setError(parseVocabularyError(raw).message);
+      const message = parseVocabularyError(raw).message;
+      setError(message);
+      toast.error(t("filtersExtra.correctionFailed"), { description: message });
     } finally {
       setSaving(false);
     }
   };
   return (
-    <form
-      aria-label="Запомнить исправление"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save(false);
+    <VocabularyDialog
+      open
+      onOpenChange={(next) => {
+        if (!next) close();
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          close();
-        }
-      }}
+      wide
+      title="Запомнить исправление"
+      description="Недавняя вставка — только подсказка. Подтвердите, что исправление относится к выбранной диктовке."
     >
-      <FormSection
-        title="Запомнить исправление"
-        footer="Недавняя вставка — только подсказка. Подтвердите, что исправление относится к выбранной диктовке."
+      <form
+        className="ui-dialog-form"
+        aria-label="Запомнить исправление"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            close();
+          }
+        }}
       >
-        {capture.text && (
-          <p style={{ whiteSpace: "pre-wrap" }}>Выделенная исправленная фраза: {capture.text}</p>
+        <div className="ui-form-group ui-form-group--flat">
+          {capture.text && (
+            <div className="ui-flat-block">
+              <span className="ui-flat-block__meta">Выделенная исправленная фраза</span>
+              <p className="ui-dialog-note">{capture.text}</p>
+            </div>
+          )}
+          <FormRow
+            label="Исходная диктовка"
+            control={
+              <SelectMenu
+                className="ui-select-field"
+                value={sourceId || EMPTY_SOURCE}
+                ariaLabel="Исходная диктовка"
+                placeholder="Выберите запись…"
+                options={[
+                  { value: EMPTY_SOURCE, label: "Выберите запись…" },
+                  ...history.map((entry) => ({
+                    value: entry.id,
+                    label: `${new Date(entry.timestamp).toLocaleString()} · ${entry.raw.slice(0, 80)}`,
+                  })),
+                ]}
+                onChange={(value) => {
+                  setSourceId(value === EMPTY_SOURCE ? "" : value);
+                  setApprove(false);
+                }}
+              />
+            }
+          />
+          {source && (
+            <div className="ui-flat-block">
+              <p className="ui-dialog-note" style={{ whiteSpace: "pre-wrap" }}>
+                {source.raw}
+                {before && `\nДо словаря: ${before}`}
+              </p>
+            </div>
+          )}
+          <FormRow
+            label="Ошибочный фрагмент"
+            control={
+              <TextField
+                aria-label="Ошибочный фрагмент"
+                value={variant}
+                maxLength={64}
+                onChange={(e) => {
+                  setVariant(e.target.value);
+                  setApprove(false);
+                }}
+              />
+            }
+          />
+          <FormRow
+            label="Правильное написание"
+            control={
+              <TextField
+                aria-label="Правильное написание"
+                value={canonical}
+                maxLength={64}
+                onChange={(e) => {
+                  setCanonical(e.target.value);
+                  setApprove(false);
+                }}
+              />
+            }
+          />
+          <FormRow
+            label="Область (пусто — общий словарь)"
+            control={
+              <TextField
+                aria-label="Область исправления"
+                value={domain}
+                maxLength={64}
+                onChange={(e) => {
+                  setDomain(e.target.value);
+                  setApprove(false);
+                }}
+              />
+            }
+          />
+          <FormRow
+            label="Слова контекста через запятую"
+            control={
+              <TextField
+                aria-label="Контекст исправления"
+                value={context}
+                onChange={(e) => {
+                  setContext(e.target.value);
+                  setApprove(false);
+                }}
+              />
+            }
+          />
+          <FormRow
+            label="Учитывать регистр"
+            control={
+              <Toggle
+                ariaLabel="Учитывать регистр исправления"
+                checked={caseSensitive}
+                onChange={(next) => {
+                  setCaseSensitive(next);
+                  setApprove(false);
+                }}
+              />
+            }
+          />
+          <FormRow
+            label="Разрешить эту замену в указанной области"
+            control={
+              <Toggle
+                ariaLabel="Разрешить замену исправления"
+                checked={approve}
+                onChange={setApprove}
+              />
+            }
+          />
+        </div>
+        {error && (
+          <div className="ui-callout ui-callout--error" role="alert">
+            {error}
+          </div>
         )}
-        <label>
-          Исходная диктовка{" "}
-          <select
-            value={sourceId}
-            onChange={(e) => {
-              setSourceId(e.target.value);
-              setApprove(false);
-            }}
-          >
-            <option value="">Выберите запись…</option>
-            {history.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {new Date(entry.timestamp).toLocaleString()} · {entry.raw.slice(0, 80)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {source && (
-          <p style={{ whiteSpace: "pre-wrap" }}>
-            {source.raw}
-            {before && "\nДо словаря: " + before}
-          </p>
-        )}
-        <FormRow
-          label="Ошибочный фрагмент"
-          control={
-            <TextField
-              aria-label="Ошибочный фрагмент"
-              value={variant}
-              maxLength={64}
-              onChange={(e) => {
-                setVariant(e.target.value);
-                setApprove(false);
-              }}
-            />
-          }
-        />
-        <FormRow
-          label="Правильное написание"
-          control={
-            <TextField
-              aria-label="Правильное написание"
-              value={canonical}
-              maxLength={64}
-              onChange={(e) => {
-                setCanonical(e.target.value);
-                setApprove(false);
-              }}
-            />
-          }
-        />
-        <FormRow
-          label="Область (пусто — общий словарь)"
-          control={
-            <TextField
-              aria-label="Область исправления"
-              value={domain}
-              maxLength={64}
-              onChange={(e) => {
-                setDomain(e.target.value);
-                setApprove(false);
-              }}
-            />
-          }
-        />
-        <FormRow
-          label="Слова контекста через запятую"
-          control={
-            <TextField
-              aria-label="Контекст исправления"
-              value={context}
-              onChange={(e) => {
-                setContext(e.target.value);
-                setApprove(false);
-              }}
-            />
-          }
-        />
-        <FormRow
-          label="Учитывать регистр"
-          control={
-            <Toggle
-              ariaLabel="Учитывать регистр исправления"
-              checked={caseSensitive}
-              onChange={(next) => {
-                setCaseSensitive(next);
-                setApprove(false);
-              }}
-            />
-          }
-        />
-        <FormRow
-          label="Разрешить эту замену в указанной области"
-          control={
-            <Toggle
-              ariaLabel="Разрешить замену исправления"
-              checked={approve}
-              onChange={setApprove}
-            />
-          }
-        />
-      </FormSection>
-      {error && <p role="alert">{error}</p>}
-      <div style={{ display: "flex", gap: 8 }}>
-        <Button onClick={close}>Отмена</Button>
-        <Button type="submit" disabled={saving}>
-          Сохранить пример
-        </Button>
-        <Button disabled={saving || !approve} onClick={() => void save(true)}>
-          Сохранить и добавить правило
-        </Button>
-      </div>
-    </form>
+        <div className="ui-dialog-actions">
+          <Button onClick={close}>Отмена</Button>
+          <Button type="submit" variant="primary" disabled={saving}>
+            Сохранить пример
+          </Button>
+          <Button disabled={saving || !approve} onClick={() => void save(true)}>
+            Сохранить и добавить правило
+          </Button>
+        </div>
+      </form>
+    </VocabularyDialog>
   );
 }

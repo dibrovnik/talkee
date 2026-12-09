@@ -1,4 +1,7 @@
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc;
+
+use objc2::runtime::{AnyObject, Bool};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logger;
@@ -17,9 +20,65 @@ fn ensure_input_event_permission() -> Result<(), String> {
     Err("Accessibility permission is required to paste text into other apps".into())
 }
 
+static LAST_EXTERNAL_APP: AtomicI32 = AtomicI32::new(0);
+
+fn frontmost_app_pid() -> Option<i32> {
+    unsafe {
+        let workspace: *mut AnyObject =
+            objc2::msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        if workspace.is_null() {
+            return None;
+        }
+        let app: *mut AnyObject = objc2::msg_send![workspace, frontmostApplication];
+        (!app.is_null()).then(|| objc2::msg_send![app, processIdentifier])
+    }
+}
+
 #[tauri::command]
 pub fn remember_paste_target_window() -> Result<(), String> {
+    if let Some(pid) =
+        frontmost_app_pid().filter(|pid| *pid > 0 && *pid as u32 != std::process::id())
+    {
+        LAST_EXTERNAL_APP.store(pid, Ordering::Relaxed);
+    }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn paste_history_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    ensure_input_event_permission()?;
+    let pid = LAST_EXTERNAL_APP.load(Ordering::Relaxed);
+    if pid == 0 {
+        return Err(
+            "Откройте приложение, в которое нужно вставить текст, затем вернитесь в Talkee.".into(),
+        );
+    }
+
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let activated = unsafe {
+            let target: *mut AnyObject =
+                objc2::msg_send![objc2::class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+            if target.is_null() {
+                false
+            } else {
+                let activated: Bool = objc2::msg_send![target, activateWithOptions: 0usize];
+                activated.as_bool()
+            }
+        };
+        let _ = sender.send(activated);
+    })
+    .map_err(|error| error.to_string())?;
+    if !receiver.await.unwrap_or(false) {
+        return Err("Предыдущее приложение недоступно.".into());
+    }
+    for _ in 0..15 {
+        if frontmost_app_pid() == Some(pid) {
+            return paste_text_inner(app, text, Some(pid)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    Err("Не удалось переключиться в предыдущее приложение.".into())
 }
 
 /// Simulate Cmd+V using CoreGraphics directly.
@@ -259,6 +318,14 @@ pub(crate) fn clipboard_text_after_paste<'a>(pasted: &'a str, _previous: Option<
 /// Paste text by writing to clipboard and simulating Cmd+V
 #[tauri::command]
 pub async fn paste_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    paste_text_inner(app, text, None).await
+}
+
+async fn paste_text_inner(
+    app: tauri::AppHandle,
+    text: String,
+    target_pid: Option<i32>,
+) -> Result<(), String> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
 
     ensure_input_event_permission()?;
@@ -288,6 +355,9 @@ pub async fn paste_text(app: tauri::AppHandle, text: String) -> Result<(), Strin
             std::thread::sleep(Duration::from_millis(100));
 
             logger::log_info("PASTE", &format!("Simulating {}", paste_shortcut_label()));
+            if target_pid.is_some() && frontmost_app_pid() != target_pid {
+                return Err("Активное приложение сменилось до вставки.".into());
+            }
             simulate_cmd_v()?;
 
             std::thread::sleep(Duration::from_millis(500));

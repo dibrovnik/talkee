@@ -1,4 +1,5 @@
 import { type ReactElement, useEffect, useId, useState } from "react";
+import { LANGUAGES as UI_LANGUAGES } from "../../../../config/languages";
 import { type MsgKey, useI18n } from "../../../../lib/i18n";
 import { IconPlus, IconTrash } from "../../../../lib/icons";
 import { logError } from "../../../../lib/logger";
@@ -9,11 +10,11 @@ import {
 } from "../../../../lib/vocabulary";
 import { Button } from "../../../../ui/Button";
 import { FormRow } from "../../../../ui/FormRow";
-import { FormSection } from "../../../../ui/FormSection";
 import { SegmentedControl } from "../../../../ui/SegmentedControl";
 import { SelectMenu } from "../../../../ui/SelectMenu";
 import { TextField } from "../../../../ui/TextField";
 import { Toggle } from "../../../../ui/Toggle";
+import { toast } from "../../../../ui/toast";
 import {
   type DraftProblem,
   draftFromTerm,
@@ -91,6 +92,7 @@ export function VocabularyEditor({
         setConflict(true);
       } else {
         setError(t("vocabulary.saveError", { error: parsed.message }));
+        toast.error(t("filtersExtra.saveFailed"), { description: parsed.message });
       }
       logError("VOCABULARY", `save term failed: ${parsed.code}`);
     } finally {
@@ -108,6 +110,7 @@ export function VocabularyEditor({
 
   return (
     <form
+      className="ui-dialog-form"
       aria-label={t(term ? "vocabulary.editor.editTitle" : "vocabulary.editor.newTitle")}
       onSubmit={(event) => {
         event.preventDefault();
@@ -121,7 +124,7 @@ export function VocabularyEditor({
         }
       }}
     >
-      <FormSection title={t(term ? "vocabulary.editor.editTitle" : "vocabulary.editor.newTitle")}>
+      <div className="ui-form-group ui-form-group--flat">
         <FormRow
           label={<label htmlFor={canonicalId}>{t("vocabulary.editor.canonical")}</label>}
           description={t("vocabulary.editor.canonicalDesc")}
@@ -142,7 +145,10 @@ export function VocabularyEditor({
               value={draft.language}
               options={LANGUAGES.map((value) => ({
                 value,
-                label: value === "any" ? t("vocabulary.editor.anyLanguage") : value.toUpperCase(),
+                label:
+                  value === "any"
+                    ? t("vocabulary.editor.anyLanguage")
+                    : (UI_LANGUAGES.find((language) => language.code === value)?.native ?? value),
               }))}
               onChange={(language) => patch({ language })}
             />
@@ -210,20 +216,19 @@ export function VocabularyEditor({
             />
           }
         />
-      </FormSection>
+      </div>
 
-      <FormSection
-        title={t("vocabulary.editor.variants")}
-        footer={t("vocabulary.editor.variantsDesc")}
-        action={
+      <div className="ui-form-group ui-form-group--flat">
+        <div className="ui-toolbar">
+          <span className="ui-panel__title">{t("vocabulary.editor.variants")}</span>
           <Button
+            className="ui-toolbar__end"
             onClick={() => patch({ variants: [...draft.variants, newVariantDraft()] })}
             disabled={draft.variants.length >= 20}
           >
             <IconPlus size={14} aria-hidden="true" /> {t("vocabulary.editor.addVariant")}
           </Button>
-        }
-      >
+        </div>
         {draft.variants.map((variant) => (
           <VariantRow
             key={variant.key}
@@ -235,7 +240,10 @@ export function VocabularyEditor({
             }
           />
         ))}
-      </FormSection>
+        <p className="ui-form-section__footer ui-form-note">
+          {t("vocabulary.editor.variantsDesc")}
+        </p>
+      </div>
 
       {removedElsewhere && term && (
         <div className="ui-callout" role="status">
@@ -253,7 +261,7 @@ export function VocabularyEditor({
         </div>
       )}
 
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
+      <div className="ui-dialog-actions">
         <Button onClick={close}>{t("vocabulary.action.cancel")}</Button>
         <Button type="submit" variant="primary" disabled={saving}>
           {t(conflict ? "vocabulary.action.retryOnFresh" : "vocabulary.action.save")}
@@ -278,16 +286,9 @@ function VariantRow({ variant, target, onChange, onRemove }: VariantRowProps): R
   const needsApproval = variantRuleChanged(variant) && !variant.approved;
 
   return (
-    <div
-      style={{
-        display: "grid",
-        gap: 8,
-        padding: "10px 0",
-        borderBottom: "1px solid var(--separator)",
-      }}
-    >
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <label htmlFor={sourceId} style={{ minWidth: 140, color: "var(--text-mid)" }}>
+    <div className="ui-variant">
+      <div className="ui-variant__field">
+        <label htmlFor={sourceId} className="ui-variant__label">
           {t("vocabulary.editor.variantSource")}
         </label>
         <TextField
@@ -297,12 +298,16 @@ function VariantRow({ variant, target, onChange, onRemove }: VariantRowProps): R
           onChange={(event) => onChange({ source: event.target.value })}
           style={{ flex: 1 }}
         />
-        <Button aria-label={t("vocabulary.editor.variantRemove")} onClick={onRemove}>
+        <Button
+          className="ui-icon-button"
+          aria-label={t("vocabulary.editor.variantRemove")}
+          onClick={onRemove}
+        >
           <IconTrash size={14} aria-hidden="true" />
         </Button>
       </div>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <label htmlFor={contextId} style={{ minWidth: 140, color: "var(--text-mid)" }}>
+      <div className="ui-variant__field">
+        <label htmlFor={contextId} className="ui-variant__label">
           {t("vocabulary.editor.variantContext")}
         </label>
         <TextField
@@ -312,8 +317,8 @@ function VariantRow({ variant, target, onChange, onRemove }: VariantRowProps): R
           style={{ flex: 1 }}
         />
       </div>
-      <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
-        <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+      <div className="ui-variant__switches">
+        <span className="ui-variant__switch">
           <Toggle
             checked={variant.caseSensitive}
             ariaLabel={t("vocabulary.editor.variantCase")}
@@ -321,7 +326,7 @@ function VariantRow({ variant, target, onChange, onRemove }: VariantRowProps): R
           />
           {t("vocabulary.editor.variantCase")}
         </span>
-        <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+        <span className="ui-variant__switch">
           <Toggle
             checked={variant.approved}
             ariaLabel={t("vocabulary.editor.variantApprove", { source, target })}
@@ -330,9 +335,7 @@ function VariantRow({ variant, target, onChange, onRemove }: VariantRowProps): R
           {t("vocabulary.editor.variantApprove", { source, target })}
         </span>
         {needsApproval && variant.original && (
-          <span style={{ color: "var(--text-mid)" }}>
-            {t("vocabulary.editor.variantNeedsApproval")}
-          </span>
+          <span>{t("vocabulary.editor.variantNeedsApproval")}</span>
         )}
       </div>
     </div>

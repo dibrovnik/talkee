@@ -214,6 +214,7 @@ pub fn run() {
             paste::remember_paste_target_window,
             paste::copy_selected_text,
             paste::paste_text,
+            paste::paste_history_text,
             ai::transcribe_and_clean,
             ai::transcribe_only,
             ai::transcribe_file_path,

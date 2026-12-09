@@ -391,6 +391,26 @@ live step and use this same stop-time path. On startup, manifests left in
 `starting` or `recording` state are recovered, WAV sizes are repaired from the
 durable file tail, and the latest saved transcript draft is restored to history.
 
+Live microphone and system tracks open at the same time. transcribe.cpp allows
+only one active stream per loaded model instance, so the managed runtime keeps a
+small model pool and loads an extra instance when a second stream starts. A
+failed live preview stays non-fatal: it must never mark the call row as failed,
+because the WAV tracks and the stop-time batch path are still valid. Stop-time
+microphone and system transcription run in parallel; progress is forwarded only
+when the measured overall percentage advances. The manifest is serialized under
+one write lock and its terminal `stopped`/`failed` state is monotonic, so a late
+transcript checkpoint cannot resurrect a recording manifest. Stopping the capture
+returns the session even when the manifest write fails; audio finalization is the
+authoritative operation.
+
+Remote call participants are labeled `Гость 1`, `Гость 2`, ... when the
+optional call diarization setting is enabled and the local timestamped model is
+ready. Diarization is best-effort: a missing component or an empty diarization
+result falls back to plain system-track text instead of failing the call. When
+the selected final model is the streaming Nemotron and a Russian batch model
+(GigaAM v3, then Whisper large-v3-turbo) is installed, the batch model produces
+the authoritative call transcript while Nemotron keeps the live preview.
+
 Current system-audio support:
 
 - macOS: implemented via a stereo global Core Audio tap / aggregate device in

@@ -16,6 +16,7 @@ export function WidgetRecordButton({
   return (
     <button
       type="button"
+      className="widget-idle-action"
       aria-label={label}
       title={label}
       onPointerDown={(event) => {

@@ -41,6 +41,10 @@ use objc2_foundation::{NSArray, NSNumber, NSString, NSUUID};
 
 static SESSIONS: OnceLock<Mutex<HashMap<String, StoredCallCaptureSession>>> = OnceLock::new();
 static SESSION_DIRECTORIES: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+/// Live transcript checkpoints and the stop transition can write the same
+/// manifest concurrently. Serialize the whole read/merge/rename sequence so two
+/// writers can never race on the fixed temporary path.
+static MANIFEST_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static SYSTEM_AUDIO_SINK: OnceLock<Mutex<Option<tokio::sync::mpsc::Sender<RealtimeAudioCommand>>>> =
     OnceLock::new();
 static SYSTEM_AUDIO_MONITOR_SINK: OnceLock<Mutex<Option<mpsc::SyncSender<Vec<u8>>>>> =
@@ -448,11 +452,81 @@ fn create_session_dir(
     Ok(dir)
 }
 
-fn write_manifest(session: &CallCaptureSession) -> Result<(), String> {
-    let path = PathBuf::from(&session.directory).join("manifest.json");
+fn manifest_status_is_terminal(status: &CallCaptureStatus) -> bool {
+    matches!(
+        status,
+        CallCaptureStatus::Stopped | CallCaptureStatus::Failed
+    )
+}
+
+/// A late checkpoint may still hold a clone of the session taken while it was
+/// recording. Never let that stale clone overwrite the durable stopped/failed
+/// state: keep the terminal status and merge only the newer live text.
+fn merge_terminal_manifest(
+    existing: &CallCaptureSession,
+    next: &CallCaptureSession,
+) -> Option<CallCaptureSession> {
+    if existing.id != next.id
+        || !manifest_status_is_terminal(&existing.status)
+        || manifest_status_is_terminal(&next.status)
+    {
+        return None;
+    }
+
+    let mut merged = existing.clone();
+    if let Some(next_live) = next.live_transcription.as_ref() {
+        let live = merged
+            .live_transcription
+            .get_or_insert_with(CallLiveTranscriptionState::default);
+        // The terminal write already contains the final live text. Only fill a
+        // channel the terminal write did not have, so an older checkpoint clone
+        // can never move the transcript backwards.
+        if live
+            .mic_text
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty)
+            && next_live
+                .mic_text
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            live.mic_text = next_live.mic_text.clone();
+        }
+        if live
+            .system_text
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty)
+            && next_live
+                .system_text
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            live.system_text = next_live.system_text.clone();
+        }
+        for error in &next_live.errors {
+            if !live.errors.contains(error) {
+                live.errors.push(error.clone());
+            }
+        }
+    }
+    // The WebView microphone fallback can add its track after stop began.
+    if next.tracks.len() > merged.tracks.len() {
+        merged.tracks = next.tracks.clone();
+    }
+    Some(merged)
+}
+
+fn write_manifest_file(session: &CallCaptureSession, path: &Path) -> Result<(), String> {
     let json = serde_json::to_string_pretty(session)
         .map_err(|err| format!("Не удалось подготовить manifest созвона: {}", err))?;
     let temp_path = path.with_extension("json.tmp");
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Не удалось найти папку manifest созвона.".to_string())?;
+    fs::create_dir_all(parent)
+        .map_err(|err| format!("Не удалось подготовить папку manifest созвона: {}", err))?;
     let mut file = File::create(&temp_path)
         .map_err(|err| format!("Не удалось создать manifest созвона: {}", err))?;
     file.write_all(json.as_bytes())
@@ -460,22 +534,32 @@ fn write_manifest(session: &CallCaptureSession) -> Result<(), String> {
         .and_then(|_| file.sync_all())
         .map_err(|err| format!("Не удалось сохранить manifest созвона: {}", err))?;
     drop(file);
-    replace_file(&temp_path, &path).map_err(|err| {
+    replace_file(&temp_path, path).map_err(|err| {
         let _ = fs::remove_file(&temp_path);
         format!("Не удалось заменить manifest созвона: {}", err)
     })?;
-    File::open(
-        path.parent()
-            .ok_or_else(|| "Не удалось найти папку manifest созвона.".to_string())?,
-    )
-    .and_then(|directory| directory.sync_all())
-    .map_err(|err| {
-        format!(
-            "Не удалось синхронизировать папку manifest созвона: {}",
-            err
-        )
-    })?;
+    File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|err| {
+            format!(
+                "Не удалось синхронизировать папку manifest созвона: {}",
+                err
+            )
+        })?;
     Ok(())
+}
+
+fn write_manifest(session: &CallCaptureSession) -> Result<(), String> {
+    let _guard = MANIFEST_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = PathBuf::from(&session.directory).join("manifest.json");
+    if let Ok(existing) = read_manifest(Path::new(&session.directory)) {
+        if let Some(merged) = merge_terminal_manifest(&existing, session) {
+            return write_manifest_file(&merged, &path);
+        }
+    }
+    write_manifest_file(session, &path)
 }
 
 fn replace_file(source: &Path, destination: &Path) -> std::io::Result<()> {
@@ -838,7 +922,18 @@ pub async fn stop_call_capture(session_id: String) -> Result<CallCaptureSession,
     stored.session.native_mic_active = false;
     stored.session.status = CallCaptureStatus::Stopped;
     stored.session.ended_at = Some(Utc::now().to_rfc3339());
-    write_manifest(&stored.session)?;
+    // The audio is already finalized. A manifest write failure must not turn a
+    // successfully captured call into a failed recording; recovery can still
+    // rebuild the terminal state from the WAV files and transcript journal.
+    if let Err(error) = write_manifest(&stored.session) {
+        logger::log_error(
+            "CALL_CAPTURE",
+            &format!(
+                "Stopped call manifest was not persisted (session={}): {}",
+                stored.session.id, error
+            ),
+        );
+    }
 
     Ok(stored.session)
 }
@@ -1040,21 +1135,13 @@ pub fn checkpoint_call_transcription(
             stored.session.clone()
         })
     };
-    let session = match active_manifest {
-        Some(session) => session,
-        None => {
-            let mut session = read_manifest(&directory)?;
-            update_live_transcription_state(
-                &mut session,
-                &channel,
-                &status,
-                &text,
-                message.as_deref(),
-            );
-            session
-        }
-    };
-    write_manifest(&session)
+    // The durable checkpoint above is enough once the session has stopped. A
+    // late checkpoint must not resurrect a stale recording manifest after the
+    // stop transition already persisted the terminal state.
+    if let Some(session) = active_manifest {
+        write_manifest(&session)?;
+    }
+    Ok(())
 }
 
 fn restore_transcript_checkpoints(directory: &Path, state: &mut CallLiveTranscriptionState) {
@@ -2063,6 +2150,90 @@ mod tests {
         let restored = read_manifest(&directory).expect("read replaced manifest");
         assert_eq!(restored.status, CallCaptureStatus::Recording);
         assert!(!directory.join("manifest.json.tmp").exists());
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn late_recording_manifest_does_not_overwrite_stopped_state() {
+        let directory = test_directory("manifest-terminal");
+        let mut session = CallCaptureSession {
+            id: "call-terminal".to_string(),
+            platform: "test".to_string(),
+            status: CallCaptureStatus::Recording,
+            started_at: Utc::now().to_rfc3339(),
+            ended_at: None,
+            directory: directory.to_string_lossy().to_string(),
+            tracks: Vec::new(),
+            native_mic_active: true,
+            live_transcription: Some(CallLiveTranscriptionState {
+                mic_text: Some("старый черновик".to_string()),
+                ..CallLiveTranscriptionState::default()
+            }),
+        };
+        write_manifest(&session).expect("write recording manifest");
+        let stale = session.clone();
+
+        session.status = CallCaptureStatus::Stopped;
+        session.native_mic_active = false;
+        session.ended_at = Some(Utc::now().to_rfc3339());
+        session.live_transcription = Some(CallLiveTranscriptionState {
+            mic_text: Some("финальный текст".to_string()),
+            ..CallLiveTranscriptionState::default()
+        });
+        write_manifest(&session).expect("write stopped manifest");
+
+        write_manifest(&stale).expect("late recording write is merged");
+
+        let restored = read_manifest(&directory).expect("read merged manifest");
+        assert_eq!(restored.status, CallCaptureStatus::Stopped);
+        assert_eq!(
+            restored
+                .live_transcription
+                .as_ref()
+                .and_then(|live| live.mic_text.as_deref()),
+            Some("финальный текст")
+        );
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
+
+    #[test]
+    fn concurrent_manifest_writes_never_fail_on_the_temp_file() {
+        let directory = test_directory("manifest-concurrent");
+        let session = CallCaptureSession {
+            id: "call-concurrent".to_string(),
+            platform: "test".to_string(),
+            status: CallCaptureStatus::Recording,
+            started_at: Utc::now().to_rfc3339(),
+            ended_at: None,
+            directory: directory.to_string_lossy().to_string(),
+            tracks: Vec::new(),
+            native_mic_active: false,
+            live_transcription: None,
+        };
+        write_manifest(&session).expect("write initial manifest");
+
+        let handles = (0..4)
+            .map(|index| {
+                let mut writer = session.clone();
+                std::thread::spawn(move || {
+                    for round in 0..25 {
+                        writer.live_transcription = Some(CallLiveTranscriptionState {
+                            mic_text: Some(format!("{index}-{round}")),
+                            ..CallLiveTranscriptionState::default()
+                        });
+                        write_manifest(&writer).expect("concurrent manifest write");
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        for handle in handles {
+            handle.join().expect("writer thread");
+        }
+
+        let restored = read_manifest(&directory).expect("read concurrent manifest");
+        assert_eq!(restored.status, CallCaptureStatus::Recording);
 
         fs::remove_dir_all(directory).expect("remove test directory");
     }

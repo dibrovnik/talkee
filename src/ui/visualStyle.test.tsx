@@ -29,17 +29,21 @@ test("workspace and island motion have an explicit reduced-motion fallback", () 
 });
 
 test("workspace icon buttons do not squeeze glyphs with text-button padding", () => {
-  const iconRule = css.match(/html\[data-window="settings"\] \.ui-icon-button\s*\{([^}]+)\}/)?.[1];
+  const iconRules = [
+    ...css.matchAll(/html\[data-window="settings"\] \.ui-icon-button\s*\{([^}]+)\}/g),
+  ];
+  const iconRule = iconRules[iconRules.length - 1]?.[1];
   expect(iconRule).toContain("padding: 0");
-  expect(iconRule).toContain("min-height: 32px");
+  expect(iconRule).toContain("min-height: 30px");
 });
 
-test("status colors support explicit appearance", () => {
-  expect(css).toContain("@supports (color: light-dark(white, black))");
-  expect(css).toContain("--success: light-dark(#248a3d, #30d158)");
+test("status colors follow the explicit Geist appearance", () => {
+  expect(css).toContain("--success: light-dark(#2f7d3d, #46a758)");
+  expect(css).toContain("--danger: light-dark(#e5484d, #ff6369)");
+  expect(css).toContain("--focus-ring: light-dark(#0072f5, #3291ff)");
 });
 
-test("home removes the support carousel and displays six productivity metrics", () => {
+test("home keeps four productivity metrics and a live heatmap", () => {
   const home = readFileSync(
     new URL("../windows/settings/tabs/MainTab.tsx", import.meta.url),
     "utf8",
@@ -50,6 +54,7 @@ test("home removes the support carousel and displays six productivity metrics", 
   );
   expect(home).not.toContain("contactSupport");
   expect(home).not.toContain("MAIN_HERO_SLIDES");
-  expect(panel.match(/key: "/g)).toHaveLength(6);
+  expect(panel.match(/key: "/g)).toHaveLength(4);
+  expect(panel).toContain("buildActivityHeatmap");
   expect(panel).toContain("SETTINGS_UPDATED_EVENT");
 });

@@ -311,6 +311,10 @@ export function formatFileSize(bytes: number): string {
     return tn("fileTranscription.sizeBytes", { value: 0 });
   }
 
+  if (bytes >= 1024 * 1024 * 1024) {
+    return tn("models.size.gb", { value: (bytes / (1024 * 1024 * 1024)).toFixed(1) });
+  }
+
   if (bytes >= 1024 * 1024) {
     return tn("fileTranscription.sizeMb", { value: (bytes / 1024 / 1024).toFixed(1) });
   }

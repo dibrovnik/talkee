@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type ReactElement, useEffect, useState } from "react";
+
+import { ModelRow } from "../components/LocalSttModelCard";
+import { formatFileSize } from "../lib/fileTranscription";
 import { useI18n } from "../lib/i18n";
 import {
   type Icon,
@@ -20,11 +23,9 @@ import {
   selectedLocalLlmModelId,
 } from "../lib/localLlmSelection";
 import type { AppSettings } from "../lib/store";
-import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { ProgressBar } from "../ui/ProgressBar";
 import { Spinner } from "../ui/Spinner";
-import { ModelCardDisclosureButton } from "./ModelCardDisclosureButton";
+import { toast } from "../ui/toast";
 
 interface LocalLlmModel {
   id: string;
@@ -32,10 +33,14 @@ interface LocalLlmModel {
   description: string;
   file_name: string;
   size_label: string;
+  installed_bytes?: number | null;
   min_ram_gb: number;
+  profile_label: string;
+  languages_label: string;
   speed: string;
   accuracy: string;
   language_label: string;
+  avatar_family: string;
   recommended: boolean;
   downloaded: boolean;
 }
@@ -46,10 +51,19 @@ interface DownloadProgress {
   percent: number | null;
 }
 
+function initialsFor(label: string): string {
+  return label
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase() || "")
+    .join("");
+}
+
 /**
- * Local text (LLM) model slot for "Локально" mode — same card style as the local
- * STT models: download a bundled GGUF model and start the managed runtime, then
- * point summary at it.
+ * Local text (LLM) rows for "Обработка текста → Локально". Same surface and row
+ * rules as the recognition list: download the bundled GGUF, start the managed
+ * runtime, and point summaries at it.
  */
 export function LocalLlmModels({
   settings,
@@ -57,7 +71,7 @@ export function LocalLlmModels({
 }: {
   settings: AppSettings;
   update: (patch: Partial<AppSettings>) => void;
-}) {
+}): ReactElement {
   const { t } = useI18n();
   const [models, setModels] = useState<LocalLlmModel[]>([]);
   const [progress, setProgress] = useState<Record<string, DownloadProgress>>({});
@@ -131,6 +145,7 @@ export function LocalLlmModels({
       const message = e instanceof Error ? e.message : String(e);
       if (!message.includes("отменена")) {
         setError(message);
+        toast.error(t("modelsExtra.local.downloadFailed"), { description: message });
       }
     }
     await refresh();
@@ -160,8 +175,11 @@ export function LocalLlmModels({
         return next;
       });
       await refresh();
+      toast.success(t("modelsExtra.local.deletedToast", { name: model.label }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      toast.error(t("models.common.delete"), { description: message });
     } finally {
       setBusy(null);
       setDeleting(null);
@@ -183,8 +201,11 @@ export function LocalLlmModels({
         llmLocalModelId: model.id,
       });
       await refresh();
+      toast.success(t("modelsExtra.api.selectToast", { name: model.label }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      toast.error(t("modelsExtra.local.selectFailed"), { description: message });
     } finally {
       setBusy(null);
     }
@@ -243,190 +264,208 @@ export function LocalLlmModels({
 
   const translateLanguageValue = (value: string): string => {
     if (value === "English") return t("models.languageValue.english");
+    if (value === "1") return t("modelsExtra.language.one");
     if (/^\d+\+?$/.test(value)) return t("models.languageValue.count", { value });
     return value;
   };
 
-  const renderLocalLlmStats = (model: LocalLlmModel): ReactElement => {
-    const speedValueLabel = translateSpeedValue(model.speed);
-    const accuracyValueLabel = translateAccuracyValue(model.accuracy);
-    const languageValueLabel = translateLanguageValue(model.language_label);
-    const stats: { key: string; title: string; Icon: Icon; value: string }[] = [
-      {
-        key: "speed",
-        title: t("models.stat.speedTitle", { value: speedValueLabel }),
-        Icon: IconGauge,
-        value: speedValueLabel,
-      },
-      {
-        key: "accuracy",
-        title: t("models.stat.accuracyTitle", { value: accuracyValueLabel }),
-        Icon: IconTargetArrow,
-        value: accuracyValueLabel,
-      },
-    ];
-
-    return (
-      <div className="ui-model-stats">
-        <div
-          role="img"
-          title={t("models.stat.downloadSizeTitle", { value: model.size_label })}
-          aria-label={t("models.stat.downloadSizeTitle", { value: model.size_label })}
-          className="ui-model-stat"
-        >
-          <IconDownload size={14} stroke={1.9} />
-          <span>{model.size_label}</span>
-        </div>
-
-        <div
-          role="img"
-          title={t("models.stat.languagesTitle", { value: languageValueLabel })}
-          aria-label={t("models.stat.languagesTitle", { value: languageValueLabel })}
-          className="ui-model-stat"
-        >
-          <IconGlobe size={14} stroke={1.9} />
-          <span>{languageValueLabel}</span>
-        </div>
-
-        {stats.map(({ key, title, Icon, value }) => (
-          <div key={key} role="img" title={title} aria-label={title} className="ui-model-stat">
-            <Icon size={14} stroke={1.9} />
-            <span>{value}</span>
-          </div>
-        ))}
-      </div>
-    );
-  };
+  const statsFor = (model: LocalLlmModel): { label: string; title: string; Icon: Icon }[] => [
+    {
+      label: translateSpeedValue(model.speed),
+      title: t("models.stat.speedTitle", { value: translateSpeedValue(model.speed) }),
+      Icon: IconGauge,
+    },
+    {
+      label: translateAccuracyValue(model.accuracy),
+      title: t("models.stat.accuracyTitle", {
+        value: translateAccuracyValue(model.accuracy),
+      }),
+      Icon: IconTargetArrow,
+    },
+    {
+      label: translateLanguageValue(model.language_label),
+      title: t("models.stat.languagesTitle", {
+        value: translateLanguageValue(model.language_label),
+      }),
+      Icon: IconGlobe,
+    },
+  ];
 
   return (
-    <div className="ui-tab">
-      <div className="ui-page-header">
-        <div className="ui-page-header__title">{t("localLlm.title")}</div>
-        <div className="ui-page-header__desc">{t("localLlm.desc")}</div>
+    <div className="models-subsection">
+      <div className="models-subsection__head">
+        <div className="models-subsection__title-block">
+          <div className="models-subsection__title">{t("modelsExtra.text.localTitle")}</div>
+          <div className="models-subsection__desc">{t("modelsExtra.text.localDesc")}</div>
+        </div>
       </div>
 
-      {error && (
-        <div className="ui-model-card__notice ui-model-card__notice--error" role="alert">
+      {error ? (
+        <div role="alert" className="models-note models-note--error models-subsection__note">
           {error}
         </div>
-      )}
+      ) : null}
 
-      {!usingLocalEndpoint && (
-        <div className="ui-inline-note">
-          <IconAlertCircle size={14} stroke={2} aria-hidden="true" />
-          <span>{t("localLlm.required")}</span>
+      {!usingLocalEndpoint ? (
+        <div className="models-note models-subsection__note">
+          <IconAlertCircle size={14} stroke={2} aria-hidden="true" /> {t("localLlm.required")}
         </div>
-      )}
+      ) : null}
 
-      <div className="ui-tab">
-        {models.map((model) => {
+      <div className="models-rows">
+        {models.map((model, index) => {
           const prog = progress[model.id];
           const isDownloading = prog?.status === "downloading" || prog?.status === "starting";
           const isBusy = busy === model.id;
           const isDeleting = deleting === model.id;
           const isSelected = selectedModelId === model.id && usingLocalEndpoint;
-          // Collapsed by default like the recognition cards; force-open while a
+          // Collapsed by default like the recognition rows; force-open while a
           // download runs so its progress bar stays visible.
           const open = expandedId === model.id || isDownloading;
 
           const statusLabel = isDeleting
-            ? t("localLlm.status.deleting")
+            ? t("models.local.deleting")
             : isDownloading
-              ? t("localLlm.status.downloading")
+              ? t("models.local.downloading")
               : isSelected
-                ? t("localLlm.status.selected")
+                ? t("modelsExtra.local.active")
                 : model.downloaded
-                  ? t("localLlm.status.ready")
-                  : t("localLlm.status.notDownloaded");
+                  ? t("modelsExtra.local.downloaded")
+                  : t("models.local.notDownloaded");
           const statusColor = isSelected
-            ? "var(--success-bright)"
+            ? "var(--success)"
             : model.downloaded
-              ? "var(--success-bright)"
+              ? "var(--success)"
               : isDownloading || isDeleting
                 ? "var(--label)"
                 : "var(--label-3)";
+          const storageLabel =
+            model.downloaded && model.installed_bytes
+              ? formatFileSize(model.installed_bytes)
+              : model.size_label;
+          const russian = /RU/i.test(model.languages_label);
+          const badges = [
+            ...(model.recommended
+              ? [{ label: t("modelsExtra.local.recommended"), highlight: true }]
+              : []),
+            ...(russian ? [{ label: t("modelsExtra.local.ru"), muted: true }] : []),
+          ];
 
           return (
-            <div key={model.id} className="ui-model-card">
-              <div className="ui-model-card__head">
-                <div className="ui-model-card__main">
-                  <div className="ui-model-card__titlebar">
-                    <div className="ui-model-card__title">
-                      <span>{model.label}</span>
-                      {model.recommended && <Badge>{t("models.local.recommendedBadge")}</Badge>}
-                    </div>
-                    <Badge className="ui-model-card__state" style={{ color: statusColor }}>
-                      {statusLabel}
-                    </Badge>
-                  </div>
-                  <div className="ui-model-card__body">
-                    <div className="ui-model-card__desc">{model.description}</div>
-                    {renderLocalLlmStats(model)}
-                  </div>
-                  <ModelCardDisclosureButton
-                    expanded={open}
-                    onToggle={() => setExpandedId(expandedId === model.id ? null : model.id)}
-                    label={t(open ? "mainTab.collapse" : "mainTab.expand")}
-                  />
-                </div>
-              </div>
-
-              {open && (
-                <div className="ui-model-card__detail">
-                  {isDownloading && (
-                    <div className="ui-model-progress" role="status">
-                      <div className="ui-model-progress__head">
-                        <span>{t("localLlm.downloadingModel")}</span>
-                        <span className="ui-model-progress__value">
-                          {prog?.percent != null ? `${prog.percent}%` : t("localLlm.preparing")}
-                        </span>
-                      </div>
-                      <ProgressBar value={(prog?.percent ?? 2) / 100} />
-                    </div>
-                  )}
-
-                  <div className="ui-model-card__actions">
-                    {!model.downloaded ? (
-                      isDownloading ? (
-                        <Button onClick={() => void cancelDownload(model)}>
-                          <IconX size={14} stroke={2.2} />
-                          {t("localLlm.cancel")}
-                        </Button>
-                      ) : (
-                        <Button variant="primary" onClick={() => void download(model)}>
-                          <IconDownload size={14} stroke={2.2} />
-                          {t("localLlm.download")}
-                        </Button>
-                      )
+            <ModelRow
+              key={model.id}
+              initials={initialsFor(model.label)}
+              logoHints={[model.avatar_family, model.label, model.id]}
+              name={model.label}
+              description={model.description}
+              badges={badges}
+              meta={`${storageLabel} · ${translateLanguageValue(model.language_label)}`}
+              statusLabel={statusLabel}
+              statusColor={statusColor}
+              expanded={open}
+              onToggle={() => setExpandedId(expandedId === model.id ? null : model.id)}
+              disclosureLabel={t(open ? "mainTab.collapse" : "mainTab.expand")}
+              revealIndex={index}
+              progress={
+                isDownloading
+                  ? {
+                      message: t("localLlm.downloadingModel"),
+                      percent: prog?.percent ?? undefined,
+                      valueLabel:
+                        prog?.percent != null ? `${prog.percent}%` : t("localLlm.preparing"),
+                    }
+                  : undefined
+              }
+              stats={statsFor(model)}
+              sideActions={
+                !model.downloaded ? (
+                  isDownloading ? (
+                    <Button
+                      className="models-quick-icon"
+                      aria-label={t("localLlm.cancel")}
+                      title={t("localLlm.cancel")}
+                      onClick={() => void cancelDownload(model)}
+                    >
+                      <IconX size={14} stroke={2.2} />
+                    </Button>
+                  ) : (
+                    <Button
+                      className="models-quick-icon"
+                      aria-label={t("localLlm.download")}
+                      title={t("localLlm.download")}
+                      onClick={() => void download(model)}
+                    >
+                      <IconDownload size={14} stroke={2.2} />
+                    </Button>
+                  )
+                ) : (
+                  <>
+                    {!isSelected ? (
+                      <Button
+                        className="models-quick-icon"
+                        aria-label={t("localLlm.select")}
+                        title={t("localLlm.select")}
+                        disabled={isBusy}
+                        onClick={() => void selectForSummary(model)}
+                      >
+                        {isBusy ? <Spinner size={14} /> : <IconCheck size={14} stroke={2.5} />}
+                      </Button>
+                    ) : null}
+                    <Button
+                      className="models-quick-icon"
+                      aria-label={t("modelsExtra.local.delete")}
+                      title={t("modelsExtra.local.delete")}
+                      disabled={isBusy}
+                      onClick={() => void remove(model)}
+                    >
+                      <IconTrash size={14} stroke={2.2} />
+                    </Button>
+                  </>
+                )
+              }
+              actions={
+                !model.downloaded ? (
+                  isDownloading ? (
+                    <Button onClick={() => void cancelDownload(model)}>
+                      <IconX size={14} stroke={2.2} />
+                      {t("localLlm.cancel")}
+                    </Button>
+                  ) : (
+                    <Button variant="primary" onClick={() => void download(model)}>
+                      <IconDownload size={14} stroke={2.2} />
+                      {t("localLlm.download")}
+                    </Button>
+                  )
+                ) : (
+                  <>
+                    {isSelected ? (
+                      <Button onClick={() => void deselect(model)} disabled={isBusy}>
+                        <IconX size={14} stroke={2.2} />
+                        {t("localLlm.deselect")}
+                      </Button>
                     ) : (
-                      <>
-                        {isSelected ? (
-                          <Button onClick={() => void deselect(model)} disabled={isBusy}>
-                            <IconX size={14} stroke={2.2} />
-                            {t("localLlm.deselect")}
-                          </Button>
-                        ) : (
-                          <Button onClick={() => void selectForSummary(model)} disabled={isBusy}>
-                            {isBusy ? <Spinner size={14} /> : <IconCheck size={14} stroke={2.5} />}
-                            {t("localLlm.select")}
-                          </Button>
-                        )}
-                        <Button
-                          variant="destructive"
-                          onClick={() => void remove(model)}
-                          disabled={isBusy}
-                        >
-                          <IconTrash size={14} stroke={2.2} />
-                          {t("localLlm.delete")}
-                        </Button>
-                      </>
+                      <Button onClick={() => void selectForSummary(model)} disabled={isBusy}>
+                        {isBusy ? <Spinner size={14} /> : <IconCheck size={14} stroke={2.5} />}
+                        {t("localLlm.select")}
+                      </Button>
                     )}
-                  </div>
-                </div>
-              )}
-            </div>
+                    <Button
+                      variant="destructive"
+                      onClick={() => void remove(model)}
+                      disabled={isBusy}
+                    >
+                      <IconTrash size={14} stroke={2.2} />
+                      {t("modelsExtra.local.delete")}
+                    </Button>
+                  </>
+                )
+              }
+            />
           );
         })}
+        {models.length === 0 ? (
+          <div className="models-empty">{t("models.download.loading")}</div>
+        ) : null}
       </div>
     </div>
   );

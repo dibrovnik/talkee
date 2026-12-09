@@ -1,11 +1,19 @@
-import { emit, listen } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
+import { motion, useReducedMotion } from "motion/react";
 import type { ReactElement } from "react";
-import { useEffect, useState } from "react";
-import { SETTINGS_NAVIGATE_EVENT, SETTINGS_UPDATED_EVENT } from "../lib/hotkeyEvents";
+import { useEffect, useMemo, useState } from "react";
+import { SETTINGS_UPDATED_EVENT } from "../lib/hotkeyEvents";
 import { useI18n } from "../lib/i18n";
 import { logError } from "../lib/logger";
 import { getTranscriptionStats, STATS_UPDATED_EVENT } from "../lib/stats";
 import { getSettings } from "../lib/store";
+import {
+  type ActivityHeatmap,
+  type ActivityHeatmapCell,
+  buildActivityHeatmap,
+  heatmapMonthLabels,
+} from "../windows/settings/tabs/statsTabView";
+import "../styles/stats.css";
 import { transcriptionStatsView } from "./transcriptionStatsView";
 
 type TranslateFn = ReturnType<typeof useI18n>["t"];
@@ -34,9 +42,20 @@ interface StatItem {
   value: string;
 }
 
+interface HomeStatsData {
+  view: ReturnType<typeof transcriptionStatsView>;
+  heatmap: ActivityHeatmap;
+}
+
+const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+
+/** Stable keys for the seven Monday-first heatmap rows. */
+const HEATMAP_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+
 export function TranscriptionStatsPanel(): ReactElement {
   const { t, lang } = useI18n();
-  const [view, setView] = useState<ReturnType<typeof transcriptionStatsView> | null>(null);
+  const reduceMotion = useReducedMotion();
+  const [data, setData] = useState<HomeStatsData | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -52,7 +71,12 @@ export function TranscriptionStatsPanel(): ReactElement {
             return null;
           }),
         ]);
-        if (active) setView(transcriptionStatsView(stats, settings?.typingWpm));
+        if (active) {
+          setData({
+            view: transcriptionStatsView(stats, settings?.typingWpm),
+            heatmap: buildActivityHeatmap(stats.dailyWords),
+          });
+        }
       } catch (error) {
         reportError(error);
       }
@@ -70,7 +94,34 @@ export function TranscriptionStatsPanel(): ReactElement {
     };
   }, []);
 
-  const number = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
+  const number = useMemo(() => new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }), [lang]);
+  const dayFormatter = useMemo(
+    () =>
+      new Intl.DateTimeFormat(lang === "en" ? "en-US" : "ru-RU", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }),
+    [lang],
+  );
+  const weekdayLabels = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(lang === "en" ? "en-US" : "ru-RU", {
+      weekday: "short",
+    });
+    // 2024-01-01 was a Monday; the heatmap rows are Monday-first.
+    const monday = new Date(2024, 0, 1);
+    return Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(monday);
+      date.setDate(monday.getDate() + index);
+      return formatter.format(date).replace(".", "");
+    });
+  }, [lang]);
+
+  const emptyHeatmap = useMemo(() => buildActivityHeatmap({}), []);
+  const heatmap = data?.heatmap ?? emptyHeatmap;
+  const months = useMemo(() => heatmapMonthLabels(heatmap.weeks, lang), [heatmap.weeks, lang]);
+
+  const view = data?.view;
   const hasComparison = view?.savings.status === "ok" || view?.savings.status === "incomplete";
   const seconds = view?.savings.savingsSec ?? 0;
   const savedTime =
@@ -95,51 +146,115 @@ export function TranscriptionStatsPanel(): ReactElement {
       label: t("stats.wordsPerMinute"),
       value: view?.hasSpeed ? formatStatValue(view.averageWpm, t) : "—",
     },
-    { key: "saved", label: t("stats.home.timeSaved"), value: hasComparison ? savedTime : "—" },
-    {
-      key: "ratio",
-      label: t("stats.home.speedRatio"),
-      value: view?.speedRatio !== undefined ? `${number.format(view.speedRatio)}×` : "—",
-    },
-    {
-      key: "days",
-      label: t("stats.home.activeDays"),
-      value: view ? `${view.activeDays} / 7` : "—",
-    },
+    { key: "saved", label: t("statsExtra.savings.label"), value: hasComparison ? savedTime : "—" },
   ];
-  const openStats = (): void => {
-    void emit(SETTINGS_NAVIGATE_EVENT, { tab: "stats" }).catch((error) => {
-      void logError("STATS", `Failed to open statistics: ${String(error)}`);
-    });
+
+  const heatmapSummary = t("statsExtra.heatmap.summary", {
+    active: String(heatmap.activeDays),
+    total: String(heatmap.totalDays),
+    weeks: String(heatmap.weeksCount),
+  });
+
+  const cellLabel = (cell: ActivityHeatmapCell): string => {
+    const date = new Date(`${cell.day}T00:00:00`);
+    const dateText = Number.isNaN(date.getTime()) ? cell.day : dayFormatter.format(date);
+    return cell.words > 0
+      ? t("statsExtra.heatmap.cell", { date: dateText, words: number.format(cell.words) })
+      : t("statsExtra.heatmap.cellEmpty", { date: dateText });
   };
 
   return (
-    <section className="ui-stats-panel" aria-label={t("stats.home.summary")}>
-      <div className="ui-stats-panel__metrics">
-        {stats.map(({ key, label, value }) => (
-          <div key={key} className="ui-stats-metric">
-            <span className="ui-stats-metric__value">{value}</span>
-            <span className="ui-stats-metric__label">{label}</span>
+    <motion.section
+      className="home-stats"
+      aria-label={t("stats.home.summary")}
+      initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: EASE_OUT }}
+    >
+      <div className="home-stats__inner">
+        <div className="home-stats__metrics">
+          {stats.map(({ key, label, value }) => (
+            <div key={key} className="home-stats__metric">
+              <motion.span
+                key={value}
+                className="home-stats__metric-value"
+                initial={reduceMotion ? false : { opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.18, ease: EASE_OUT }}
+              >
+                {value}
+              </motion.span>
+              <span className="home-stats__metric-label">{label}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="home-stats__activity">
+          <div className="home-stats__activity-head">
+            <span className="home-stats__activity-title">{t("statsExtra.heatmap.title")}</span>
+            <span className="home-stats__legend" aria-hidden="true">
+              <span className="home-stats__legend-label">{t("statsExtra.heatmap.less")}</span>
+              {[1, 2, 3, 4].map((level) => (
+                <span
+                  key={level}
+                  className={`home-stats__cell home-stats__cell--l${level} home-stats__legend-cell`}
+                />
+              ))}
+              <span className="home-stats__legend-label">{t("statsExtra.heatmap.more")}</span>
+            </span>
           </div>
-        ))}
+
+          <div className="home-stats__heatmap">
+            <div className="home-stats__months" aria-hidden="true">
+              {months.map(({ index, label }) => (
+                <span
+                  key={`${index}-${label}`}
+                  className="home-stats__month"
+                  style={{
+                    left: `calc(${index} * (var(--home-heat-cell) + var(--home-heat-gap)))`,
+                  }}
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+            <div className="home-stats__heatmap-body">
+              <div className="home-stats__weekdays" aria-hidden="true">
+                {HEATMAP_WEEKDAYS.map((weekday, index) => (
+                  <span key={weekday}>{index % 2 === 0 ? weekdayLabels[index] : ""}</span>
+                ))}
+              </div>
+              <ul className="home-stats__grid" aria-label={heatmapSummary}>
+                {heatmap.weeks.map((week, weekIndex) => (
+                  <li className="home-stats__week" key={week[0]?.day ?? "week"}>
+                    {week.map((cell, rowIndex) => {
+                      if (cell === null) return null;
+                      return (
+                        <motion.span
+                          key={cell.day}
+                          className={`home-stats__cell home-stats__cell--l${cell.level}`}
+                          role="img"
+                          aria-label={cellLabel(cell)}
+                          title={cellLabel(cell)}
+                          initial={reduceMotion ? false : { opacity: 0, scale: 0.55 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          transition={{
+                            duration: 0.18,
+                            ease: EASE_OUT,
+                            delay: reduceMotion
+                              ? 0
+                              : Math.min(0.04 + weekIndex * 0.008 + rowIndex * 0.002, 0.2),
+                          }}
+                        />
+                      );
+                    })}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
       </div>
-      <div className="ui-stats-panel__footer">
-        <span style={{ flex: "1 1 240px" }}>
-          {view?.savings.status === "no-speed"
-            ? t("stats.home.noSpeed")
-            : hasComparison
-              ? t("stats.home.estimate", { wpm: view?.savings.typingWpm ?? 0 })
-              : t("stats.home.noData")}
-          {view?.savings.status === "incomplete" && (
-            <> {t("stats.home.incomplete", { count: view.savings.incompleteCount })}</>
-          )}
-        </span>
-        <button type="button" className="ui-link-button" onClick={openStats}>
-          {view?.savings.status === "no-speed"
-            ? t("stats.home.measureTyping")
-            : t("stats.home.details")}
-        </button>
-      </div>
-    </section>
+    </motion.section>
   );
 }

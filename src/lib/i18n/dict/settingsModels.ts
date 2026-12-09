@@ -1,5 +1,12 @@
 // Strings for the Model & Style settings tabs (windows/settings/tabs/SettingsTabs.tsx).
 export const settingsModels = {
+  "models.revealKey": { ru: "Показать API-ключ", en: "Show API key" },
+  "models.hideKey": { ru: "Скрыть API-ключ", en: "Hide API key" },
+  "models.installedStorage": { ru: "На диске", en: "On disk" },
+  "models.installedOverview": {
+    ru: "Установлено: {count} · {size} на диске",
+    en: "Installed: {count} · {size} on disk",
+  },
   "models.prompt.nameLabel": { ru: "Название", en: "Name" },
   "models.prompt.namePlaceholder": {
     ru: "Например: Протокол встречи",
@@ -352,8 +359,8 @@ export const settingsModels = {
     en: "An English Nemotron streaming ASR model with minimal latency for live dictation.",
   },
   "models.local.gigaam-v3-e2e-rnnt.description": {
-    ru: "Русская ASR-модель с пунктуацией и нормализацией текста для качественной локальной диктовки.",
-    en: "A Russian ASR model with punctuation and text normalization for high-quality local dictation.",
+    ru: "Лучшее качество на русском для финального текста. Работает в обычном режиме; в созвонах Nemotron остаётся для живой подсказки, а эта модель — для итоговой расшифровки.",
+    en: "The best Russian final-text quality. Runs in batch mode; during calls Nemotron keeps the live preview while this model produces the authoritative transcript.",
   },
   "models.local.moonshine-streaming-tiny.description": {
     ru: "Очень лёгкая английская streaming-модель для мгновенного локального распознавания.",

@@ -50,6 +50,16 @@ export const settingsGeneral = {
     en: "System default microphone",
   },
 
+  // Call capture
+  "settings.callDiarization.title": {
+    ru: "Разделять гостей в созвонах",
+    en: "Separate call guests",
+  },
+  "settings.callDiarization.desc": {
+    ru: "Помечать удалённых участников как «Гость 1», «Гость 2» и так далее. Если локальные компоненты разметки недоступны, созвон всё равно расшифруется.",
+    en: "Label remote participants as Guest 1, Guest 2, and so on. If local diarization components are unavailable, the call is still transcribed.",
+  },
+
   // Hotkey
   "settings.hotkey.title": { ru: "Горячие клавиши", en: "Hotkeys" },
   "settings.hotkey.desc": {
@@ -107,6 +117,10 @@ export const settingsGeneral = {
   "settings.indicator.text": { ru: "Текст", en: "Text" },
   "settings.indicator.textWindow": { ru: "Окно", en: "Window" },
   "settings.indicator.textTicker": { ru: "Бегущая строка", en: "Ticker" },
+  "settings.indicator.textSample": {
+    ru: "Проверка: расшифровка показывается отдельной плашкой под индикатором.",
+    en: "Preview: the transcript appears in a separate panel below the indicator.",
+  },
   "settings.indicator.textHint": {
     ru: "Бегущая строка идёт внутри индикатора, без отдельного окна",
     en: "The ticker runs inside the indicator, without a separate window",
@@ -231,5 +245,11 @@ export const settingsGeneral = {
   "settingsGeneralExtra.mic.status": {
     ru: "Микрофон для записи голоса.",
     en: "Microphone used to record your voice.",
+  },
+  "settings.about.title": { ru: "О приложении", en: "About" },
+  "settings.about.version": { ru: "Версия", en: "Version" },
+  "settings.about.desc": {
+    ru: "Локальная диктовка без облачной учётной записи. История и модели остаются на этом Mac.",
+    en: "Local dictation without a cloud account. History and models stay on this Mac.",
   },
 } as const;

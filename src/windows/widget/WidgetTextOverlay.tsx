@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ReactElement, PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef, useState } from "react";
+import { MarkdownText } from "../../components/MarkdownText";
 import { SETTINGS_UPDATED_EVENT } from "../../lib/hotkeyEvents";
 import {
   IconCheck,
@@ -494,7 +495,7 @@ export function WidgetTextOverlay(): ReactElement | null {
                   ))}
                 </div>
               ) : (
-                primaryText
+                <MarkdownText text={primaryText} />
               )}
             </div>
             {!followingLatest && state.status === "liveTranslation" ? (

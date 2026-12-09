@@ -1,9 +1,9 @@
-import type { ButtonHTMLAttributes, ReactElement } from "react";
+import type { ComponentPropsWithRef, ReactElement } from "react";
 
 export type ButtonVariant = "default" | "primary" | "destructive";
 export type ButtonSize = "regular" | "large";
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ComponentPropsWithRef<"button"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
 }

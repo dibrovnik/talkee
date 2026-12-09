@@ -1,4 +1,5 @@
-import * as RadioGroup from "@radix-ui/react-radio-group";
+import { Highlight, HighlightItem } from "@animate-ui/react/primitives/effects/highlight";
+import { Tabs, TabsList, TabsTrigger } from "@animate-ui/react/primitives/tabs";
 import type { ReactElement } from "react";
 
 export interface SegmentedControlOption<Value extends string = string> {
@@ -17,6 +18,11 @@ export interface SegmentedControlProps<Value extends string = string> {
   className?: string;
 }
 
+/**
+ * Animate UI tabs + highlight. The highlight is the library's shared pill: it
+ * measures the active trigger and slides between options on a spring. Radix-
+ * style tabs semantics (roving tabindex, arrow keys) come from the primitive.
+ */
 export function SegmentedControl<Value extends string = string>({
   value,
   options,
@@ -26,33 +32,36 @@ export function SegmentedControl<Value extends string = string>({
   className,
 }: SegmentedControlProps<Value>): ReactElement {
   return (
-    <RadioGroup.Root
+    <Tabs
       value={value}
       onValueChange={(next) => {
-        const option = options.find((option) => option.value === next);
+        const option = options.find((candidate) => candidate.value === next);
         if (option) onChange(option.value);
       }}
-      orientation="horizontal"
-      disabled={disabled}
       aria-label={ariaLabel}
       className={["ui-segmented", className ?? ""].filter(Boolean).join(" ")}
     >
-      {options.map((option) => {
-        const selected = option.value === value;
-        return (
-          <RadioGroup.Item
-            key={option.value}
-            value={option.value}
-            disabled={disabled}
-            className={`ui-segment${selected ? " ui-segment--selected" : ""}`}
-          >
-            {option.label}
-            {option.needsAttention ? (
-              <span className="ui-segment__marker" title={option.label} aria-hidden="true" />
-            ) : null}
-          </RadioGroup.Item>
-        );
-      })}
-    </RadioGroup.Root>
+      <Highlight
+        mode="parent"
+        controlledItems
+        value={value}
+        transition={{ type: "spring", stiffness: 560, damping: 42 }}
+        className="ui-segmented__highlight"
+        containerClassName="ui-segmented__container"
+      >
+        <TabsList className="ui-segmented__list">
+          {options.map((option) => (
+            <HighlightItem key={option.value} value={option.value} asChild>
+              <TabsTrigger value={option.value} disabled={disabled} className="ui-segment">
+                {option.label}
+                {option.needsAttention ? (
+                  <span className="ui-segment__marker" title={option.label} aria-hidden="true" />
+                ) : null}
+              </TabsTrigger>
+            </HighlightItem>
+          ))}
+        </TabsList>
+      </Highlight>
+    </Tabs>
   );
 }

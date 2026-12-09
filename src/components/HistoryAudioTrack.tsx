@@ -3,6 +3,7 @@ import { useI18n } from "../lib/i18n";
 import { IconLoader2, IconPause, IconPlayerPlay } from "../lib/icons";
 import { logError } from "../lib/logger";
 import { type HistoryEntry, readHistoryAudio } from "../lib/store";
+import { Slider } from "../ui/Slider";
 
 export interface AudioTrackSource {
   id: string;
@@ -73,7 +74,7 @@ function AudioTrackControls({
         display: "grid",
         gridTemplateColumns: "28px minmax(160px, 420px)",
         alignItems: "center",
-        justifyContent: "center",
+        justifyContent: "start",
         gap: 8,
         minWidth: 0,
         width: "100%",
@@ -113,49 +114,20 @@ function AudioTrackControls({
           height: 28,
         }}
       >
-        <span
-          style={{
-            color: "var(--text-low)",
-            fontSize: 10,
-            fontVariantNumeric: "tabular-nums",
-            lineHeight: 1,
-          }}
-        >
-          {formatAudioTime(currentTime)}
-        </span>
-        <input
-          type="range"
+        <span className="ui-audio-time">{formatAudioTime(currentTime)}</span>
+        <Slider
+          value={duration > 0 ? Math.min(currentTime, duration) : 0}
           min={0}
           max={duration > 0 ? duration : 1}
           step={0.1}
-          value={duration > 0 ? Math.min(currentTime, duration) : 0}
-          onChange={(event) => {
-            if (!onSeek) return;
-            onSeek(Number(event.currentTarget.value));
-          }}
           disabled={!canSeek}
-          aria-label={t("mainTab.audioProgress")}
-          style={{
-            width: "100%",
-            accentColor: "var(--accent)",
-            cursor: canSeek ? "pointer" : "default",
-            display: "block",
-            opacity: 1,
+          ariaLabel={t("mainTab.audioProgress")}
+          className="ui-audio-slider"
+          onChange={(nextTime) => {
+            if (onSeek) onSeek(nextTime);
           }}
         />
-        <span
-          style={{
-            color: error ? "var(--danger)" : "var(--text-low)",
-            fontSize: 10,
-            fontVariantNumeric: "tabular-nums",
-            lineHeight: 1,
-            minWidth: 0,
-            maxWidth: 94,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
+        <span className={["ui-audio-time", error ? "ui-audio-time--error" : ""].join(" ")}>
           {error ? t("mainTab.audioLoadFailed") : formatAudioTime(duration)}
         </span>
       </div>

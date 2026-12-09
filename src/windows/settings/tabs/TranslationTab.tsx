@@ -1,8 +1,10 @@
+import { Collapsible } from "@animate-ui/react/primitives/radix-ui/collapsible";
 import { emit, listen } from "@tauri-apps/api/event";
 import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 import { LANGUAGES } from "../../../config/languages";
 import { SETTINGS_UPDATED_EVENT } from "../../../lib/hotkeyEvents";
-import { useI18n } from "../../../lib/i18n";
+import { type MsgKey, useI18n } from "../../../lib/i18n";
+import { IconChevronDown } from "../../../lib/icons";
 import { logError } from "../../../lib/logger";
 import {
   type AppSettings,
@@ -14,16 +16,14 @@ import {
 } from "../../../lib/store";
 import { FormRow } from "../../../ui/FormRow";
 import { FormSection } from "../../../ui/FormSection";
-import { PopUpButton } from "../../../ui/PopUpButton";
-import { SegmentedControl } from "../../../ui/SegmentedControl";
+import { SelectMenu } from "../../../ui/SelectMenu";
 import { Slider } from "../../../ui/Slider";
 import { Toggle } from "../../../ui/Toggle";
+import { toast } from "../../../ui/toast";
 import { useHotkeyCapture } from "../useHotkeyCapture";
 
 const LIVE_VOICES = ["marin", "cedar", "coral", "verse"] as const;
 const LIVE_VOICE_SPEEDS = [0.9, 1, 1.05, 1.1, 1.2] as const;
-
-type TranslationView = "live" | "other";
 
 function fallbackTargetLanguage(sourceLanguage: string): string {
   return sourceLanguage === "en" ? "ru" : "en";
@@ -56,8 +56,8 @@ function normalizeSelectionTargetLanguage(sourceLanguage: string, targetLanguage
 export function TranslationTab(): ReactElement {
   const { t } = useI18n();
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [activeView, setActiveView] = useState<TranslationView>("live");
   const [liveVoiceVolumeDraft, setLiveVoiceVolumeDraft] = useState<number | null>(null);
+  const [voiceDetailsOpen, setVoiceDetailsOpen] = useState(true);
   const liveVoiceVolumeDraftRef = useRef<number | null>(null);
   const selectionHotkeyCapture = useHotkeyCapture({
     target: "selection",
@@ -178,10 +178,9 @@ export function TranslationTab(): ReactElement {
       await emit(SETTINGS_UPDATED_EVENT);
       return latest;
     } catch (error) {
-      void logError(
-        "TRANSLATION",
-        `Failed to save translation settings: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const message = error instanceof Error ? error.message : String(error);
+      void logError("TRANSLATION", `Failed to save translation settings: ${message}`);
+      toast.error(t("filtersExtra.saveFailed"), { description: message });
       const restored = await getSettings({ reload: true });
       setSettings(restored);
       await emit(SETTINGS_UPDATED_EVENT).catch(() => null);
@@ -225,6 +224,7 @@ export function TranslationTab(): ReactElement {
 
   const displayedLiveVoiceVolume = liveVoiceVolumeDraft ?? settings.translation.liveVoiceVolume;
   const { translation } = settings;
+  const voiceSummary = t(`translation.live.voice.${translation.liveVoice}` as MsgKey);
 
   return (
     <div className="ui-tab">
@@ -233,205 +233,81 @@ export function TranslationTab(): ReactElement {
         <div className="ui-page-header__desc">{t("translation.page.desc")}</div>
       </div>
 
-      <div className="ui-view-switch">
-        <SegmentedControl
-          value={activeView}
-          ariaLabel={t("translation.view.live")}
-          options={[
-            { value: "live" as const, label: t("translation.view.live") },
-            { value: "other" as const, label: t("translation.view.other") },
-          ]}
-          onChange={setActiveView}
+      <FormSection title={t("translation.live.title")} footer={t("translation.live.desc")}>
+        <FormRow
+          label={t("translation.live.target")}
+          control={
+            <SelectMenu
+              value={liveTargetLanguage}
+              ariaLabel={t("translation.live.target")}
+              options={selectionTargetOptions.map((language) => ({
+                value: language.code,
+                label: `${language.native} (${language.name})`,
+              }))}
+              onChange={(code) => {
+                void updateTranslation({ liveTargetLanguage: code });
+              }}
+            />
+          }
         />
-      </div>
-
-      {activeView === "other" ? (
-        <>
-          <FormSection title={t("translation.dictation.title")}>
-            <FormRow
-              label={t("translation.target.title")}
-              control={
-                <PopUpButton
-                  value={targetLanguage}
-                  ariaLabel={t("translation.target.title")}
-                  options={targetOptions.map((language) => ({
-                    value: language.code,
-                    label: `${language.native} (${language.name})`,
-                  }))}
-                  onChange={(code) => {
-                    void updateTranslation({ targetLanguage: code });
-                  }}
-                />
-              }
+        <FormRow
+          label={t("translation.live.widget")}
+          control={
+            <Toggle
+              checked={translation.liveWidgetEnabled}
+              ariaLabel={t("translation.live.widget")}
+              onChange={(checked) => {
+                void updateTranslation({ liveWidgetEnabled: checked });
+              }}
             />
-            <FormRow
-              label={t("translation.widget.title")}
-              control={
-                <Toggle
-                  checked={translation.active}
-                  ariaLabel={t("translation.widget.title")}
-                  onChange={(checked) => {
-                    void updateTranslation({ active: checked });
-                  }}
-                />
-              }
+          }
+        />
+        <FormRow
+          label={t("translation.live.microphone")}
+          control={
+            <Toggle
+              checked={translation.liveMicrophoneEnabled}
+              ariaLabel={t("translation.live.microphone")}
+              onChange={(checked) => {
+                void updateTranslation({ liveMicrophoneEnabled: checked });
+              }}
             />
-          </FormSection>
-
-          <FormSection title={t("translation.selection.title")}>
-            <FormRow
-              label={t("translation.selection.title")}
-              control={
-                <Toggle
-                  checked={translation.selectionEnabled}
-                  disabled={selectionHotkeySubmitting}
-                  ariaLabel={t("translation.selection.title")}
-                  onChange={() => {
-                    void toggleSelectionTranslation();
-                  }}
-                />
-              }
+          }
+        />
+        <FormRow
+          label={t("translation.live.voice")}
+          description={
+            liveVoiceSupported
+              ? t("translation.live.voiceDesc")
+              : t("translation.live.voiceOpenAiOnly")
+          }
+          control={
+            <Toggle
+              checked={liveVoiceActive}
+              disabled={!liveVoiceSupported}
+              ariaLabel={t("translation.live.voice")}
+              onChange={() => {
+                void updateTranslation({
+                  liveVoiceEnabled: !settings.translation.liveVoiceEnabled,
+                });
+              }}
             />
-            <FormRow
-              label={t("translation.target.title")}
-              control={
-                <PopUpButton
-                  value={selectionTargetLanguage}
-                  ariaLabel={t("translation.target.title")}
-                  options={selectionTargetOptions.map((language) => ({
-                    value: language.code,
-                    label: `${language.native} (${language.name})`,
-                  }))}
-                  onChange={(code) => {
-                    void updateTranslation({ selectionTargetLanguage: code });
-                  }}
-                />
-              }
-            />
-            <FormRow
-              label={t("translation.selection.hotkeyLabel")}
-              control={
-                // biome-ignore lint/a11y/useSemanticElements: custom hotkey-capture surface keeps its grid layout; a <button> would change rendering.
-                <div
-                  id="selection-translation-hotkey"
-                  ref={selectionHotkeyRef}
-                  role="button"
-                  tabIndex={0}
-                  className={`ui-input-hotkey${
-                    selectionHotkeyCaptureActive ? " ui-input-hotkey--active" : ""
-                  }`}
-                  onMouseDown={handleSelectionHotkeyCaptureSurfaceMouseDown}
-                  onKeyDown={handleSelectionHotkeyCaptureSurfaceKeyDown}
-                  onFocus={() => {
-                    if (selectionHotkeyCaptureActive || selectionHotkeySubmitting) return;
-                    selectionHotkeyCapture.showIdleFeedback(t("translation.selection.hotkeyIdle"));
-                  }}
-                >
-                  <span className="ui-input-hotkey__value">
-                    {selectionHotkeyDraft
-                      ? formatHotkeyLabel(selectionHotkeyDraft)
-                      : selectionHotkeyCaptureActive
-                        ? t("settings.hotkey.press")
-                        : selectionHotkeySubmitting
-                          ? t("settingsGeneralExtra.hotkey.checkingFree")
-                          : formatHotkeyLabel(
-                              settings.translation.selectionHotkey ||
-                                DEFAULT_SELECTION_TRANSLATION_HOTKEY,
-                            )}
-                  </span>
-                  <span className="ui-input-hotkey__hint">
-                    {selectionHotkeyCaptureActive
-                      ? t("settings.hotkey.recording")
-                      : t("translation.selection.hotkeyChange")}
-                  </span>
-                </div>
-              }
-            />
-            {selectionHotkeyFeedback ? (
-              <FormRow
-                label=""
-                control={
-                  <span
-                    aria-live="polite"
-                    className={[
-                      "ui-form-feedback",
-                      selectionHotkeyTone === "error" ? "ui-form-feedback--error" : "",
-                      selectionHotkeyTone === "success" ? "ui-form-feedback--success" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  >
-                    {selectionHotkeyFeedback}
-                  </span>
-                }
-              />
-            ) : null}
-          </FormSection>
-        </>
-      ) : (
-        <FormSection title={t("translation.live.title")} footer={t("translation.live.desc")}>
-          <FormRow
-            label={t("translation.live.target")}
-            control={
-              <PopUpButton
-                value={liveTargetLanguage}
-                ariaLabel={t("translation.live.target")}
-                options={selectionTargetOptions.map((language) => ({
-                  value: language.code,
-                  label: `${language.native} (${language.name})`,
-                }))}
-                onChange={(code) => {
-                  void updateTranslation({ liveTargetLanguage: code });
-                }}
-              />
-            }
-          />
-          <FormRow
-            label={t("translation.live.widget")}
-            control={
-              <Toggle
-                checked={translation.liveWidgetEnabled}
-                ariaLabel={t("translation.live.widget")}
-                onChange={(checked) => {
-                  void updateTranslation({ liveWidgetEnabled: checked });
-                }}
-              />
-            }
-          />
-          <FormRow
-            label={t("translation.live.microphone")}
-            control={
-              <Toggle
-                checked={translation.liveMicrophoneEnabled}
-                ariaLabel={t("translation.live.microphone")}
-                onChange={(checked) => {
-                  void updateTranslation({ liveMicrophoneEnabled: checked });
-                }}
-              />
-            }
-          />
-          <FormRow
-            label={t("translation.live.voice")}
-            description={
-              liveVoiceSupported
-                ? t("translation.live.voiceDesc")
-                : t("translation.live.voiceOpenAiOnly")
-            }
-            control={
-              <Toggle
-                checked={liveVoiceActive}
-                disabled={!liveVoiceSupported}
-                ariaLabel={t("translation.live.voice")}
-                onChange={() => {
-                  void updateTranslation({
-                    liveVoiceEnabled: !settings.translation.liveVoiceEnabled,
-                  });
-                }}
-              />
-            }
-          />
-          {liveVoiceActive ? (
-            <>
+          }
+        />
+        {liveVoiceActive ? (
+          <Collapsible.Root
+            className="ui-collapse"
+            open={voiceDetailsOpen}
+            onOpenChange={setVoiceDetailsOpen}
+          >
+            <Collapsible.Trigger className="ui-collapse__trigger">
+              <span className="ui-collapse__title">{t("filtersExtra.voiceSettings")}</span>
+              <span className="ui-collapse__summary">
+                {voiceSummary} · {Math.round(displayedLiveVoiceVolume * 100)}%
+                <IconChevronDown size={14} stroke={2} className="ui-collapse__chevron" />
+              </span>
+            </Collapsible.Trigger>
+            <Collapsible.Content className="ui-collapse__content">
               <FormRow
                 label={t("translation.live.muteOriginal")}
                 description={t("translation.live.muteOriginalDesc")}
@@ -448,7 +324,7 @@ export function TranslationTab(): ReactElement {
               <FormRow
                 label={t("translation.live.voiceName")}
                 control={
-                  <PopUpButton
+                  <SelectMenu
                     value={translation.liveVoice}
                     ariaLabel={t("translation.live.voiceName")}
                     options={LIVE_VOICES.map((voice) => ({
@@ -486,7 +362,7 @@ export function TranslationTab(): ReactElement {
               <FormRow
                 label={t("translation.live.speed")}
                 control={
-                  <PopUpButton
+                  <SelectMenu
                     value={String(translation.liveVoiceSpeed)}
                     ariaLabel={t("translation.live.speed")}
                     options={LIVE_VOICE_SPEEDS.map((speed) => ({
@@ -499,10 +375,135 @@ export function TranslationTab(): ReactElement {
                   />
                 }
               />
-            </>
-          ) : null}
-        </FormSection>
-      )}
+            </Collapsible.Content>
+          </Collapsible.Root>
+        ) : null}
+      </FormSection>
+
+      <FormSection
+        title={t("translation.selection.title")}
+        footer={t("translation.selection.desc")}
+      >
+        <FormRow
+          label={t("translation.widget.title")}
+          control={
+            <Toggle
+              checked={translation.selectionEnabled}
+              disabled={selectionHotkeySubmitting}
+              ariaLabel={t("translation.selection.title")}
+              onChange={() => {
+                void toggleSelectionTranslation();
+              }}
+            />
+          }
+        />
+        <FormRow
+          label={t("translation.target.title")}
+          control={
+            <SelectMenu
+              value={selectionTargetLanguage}
+              ariaLabel={t("translation.target.title")}
+              options={selectionTargetOptions.map((language) => ({
+                value: language.code,
+                label: `${language.native} (${language.name})`,
+              }))}
+              onChange={(code) => {
+                void updateTranslation({ selectionTargetLanguage: code });
+              }}
+            />
+          }
+        />
+        <FormRow
+          label={t("translation.selection.hotkeyLabel")}
+          control={
+            // biome-ignore lint/a11y/useSemanticElements: custom hotkey-capture surface keeps its grid layout; a <button> would change rendering.
+            <div
+              id="selection-translation-hotkey"
+              ref={selectionHotkeyRef}
+              role="button"
+              tabIndex={0}
+              className={`ui-input-hotkey${
+                selectionHotkeyCaptureActive ? " ui-input-hotkey--active" : ""
+              }`}
+              onMouseDown={handleSelectionHotkeyCaptureSurfaceMouseDown}
+              onKeyDown={handleSelectionHotkeyCaptureSurfaceKeyDown}
+              onFocus={() => {
+                if (selectionHotkeyCaptureActive || selectionHotkeySubmitting) return;
+                selectionHotkeyCapture.showIdleFeedback(t("translation.selection.hotkeyIdle"));
+              }}
+            >
+              <span className="ui-input-hotkey__value">
+                {selectionHotkeyDraft
+                  ? formatHotkeyLabel(selectionHotkeyDraft)
+                  : selectionHotkeyCaptureActive
+                    ? t("settings.hotkey.press")
+                    : selectionHotkeySubmitting
+                      ? t("settingsGeneralExtra.hotkey.checkingFree")
+                      : formatHotkeyLabel(
+                          settings.translation.selectionHotkey ||
+                            DEFAULT_SELECTION_TRANSLATION_HOTKEY,
+                        )}
+              </span>
+              <span className="ui-input-hotkey__hint">
+                {selectionHotkeyCaptureActive
+                  ? t("settings.hotkey.recording")
+                  : t("translation.selection.hotkeyChange")}
+              </span>
+            </div>
+          }
+        />
+        {selectionHotkeyFeedback ? (
+          <FormRow
+            label=""
+            control={
+              <span
+                aria-live="polite"
+                className={[
+                  "ui-form-feedback",
+                  selectionHotkeyTone === "error" ? "ui-form-feedback--error" : "",
+                  selectionHotkeyTone === "success" ? "ui-form-feedback--success" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              >
+                {selectionHotkeyFeedback}
+              </span>
+            }
+          />
+        ) : null}
+      </FormSection>
+
+      <FormSection title={t("translation.dictation.title")} footer={t("translation.target.desc")}>
+        <FormRow
+          label={t("translation.widget.title")}
+          description={t("translation.widget.desc")}
+          control={
+            <Toggle
+              checked={translation.active}
+              ariaLabel={t("translation.widget.title")}
+              onChange={(checked) => {
+                void updateTranslation({ active: checked });
+              }}
+            />
+          }
+        />
+        <FormRow
+          label={t("translation.target.title")}
+          control={
+            <SelectMenu
+              value={targetLanguage}
+              ariaLabel={t("translation.target.title")}
+              options={targetOptions.map((language) => ({
+                value: language.code,
+                label: `${language.native} (${language.name})`,
+              }))}
+              onChange={(code) => {
+                void updateTranslation({ targetLanguage: code });
+              }}
+            />
+          }
+        />
+      </FormSection>
     </div>
   );
 }

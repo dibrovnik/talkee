@@ -226,10 +226,12 @@ pub fn start_live_dictation_session(
             } else {
                 run_remote_live_dictation_client(app, thread_request_id, req, provider, rx)
             };
-            if result.is_err() {
+            if let Err(error) = &result {
                 logger::log_error(
                     "LIVE_DICTATION",
-                    "Live dictation session ended with error: stage=stream",
+                    &format!(
+                        "Live dictation session ended with error: stage=stream, error={error}"
+                    ),
                 );
             }
             thread_closed.store(true, Ordering::Relaxed);

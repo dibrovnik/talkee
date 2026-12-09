@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useId, useState } from "react";
+import { type ReactElement, useState } from "react";
 import { useI18n } from "../../../../lib/i18n";
 import { logError } from "../../../../lib/logger";
 import {
@@ -16,9 +16,9 @@ import {
 import { Badge } from "../../../../ui/Badge";
 import { Button } from "../../../../ui/Button";
 import { FormRow } from "../../../../ui/FormRow";
-import { FormSection } from "../../../../ui/FormSection";
 import { TextField } from "../../../../ui/TextField";
 import { Toggle } from "../../../../ui/Toggle";
+import { toast } from "../../../../ui/toast";
 import { parseContextWords } from "./vocabularyView";
 
 export interface VocabularyImportReviewProps {
@@ -51,7 +51,6 @@ export function VocabularyImportReview({
   onDone,
 }: VocabularyImportReviewProps): ReactElement {
   const { t } = useI18n();
-  const headingId = useId();
   const editable = source === "starter";
   const [text, setText] = useState(initialText);
   const [previewText, setPreviewText] = useState(initialText);
@@ -61,10 +60,6 @@ export function VocabularyImportReview({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    document.getElementById(headingId)?.focus();
-  }, [headingId]);
 
   const document_ = JSON.parse(text) as PortableDocument;
   const selection = buildImportSelection(preview, choices);
@@ -82,7 +77,9 @@ export function VocabularyImportReview({
       setError("");
       return true;
     } catch (raw) {
-      setError(parseVocabularyError(raw).message);
+      const message = parseVocabularyError(raw).message;
+      setError(message);
+      toast.error(t("vocabulary.import.rejected", { error: message }));
       return false;
     }
   };
@@ -114,8 +111,10 @@ export function VocabularyImportReview({
       logError("VOCABULARY", `apply import failed: ${parsed.code}`);
       if (parsed.code === "conflict") {
         if (await refreshPreview(text)) setNotice(t("vocabulary.import.changedElsewhere"));
+        toast.error(t("vocabulary.editor.conflict"));
       } else {
         setError(t("vocabulary.saveError", { error: parsed.message }));
+        toast.error(t("vocabulary.import.rejected", { error: parsed.message }));
       }
     } finally {
       setBusy(false);
@@ -123,133 +122,113 @@ export function VocabularyImportReview({
   };
 
   return (
-    <section
-      aria-labelledby={headingId}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onDone(null);
-        }
-      }}
-    >
-      <h3 id={headingId} tabIndex={-1} className="ui-form-section__title">
-        {t(editable ? "vocabulary.starter.title" : "vocabulary.import.title")}
-      </h3>
-      <p style={{ color: "var(--text-mid)", margin: "0 0 12px" }}>
-        {t(editable ? "vocabulary.starter.desc" : "vocabulary.import.desc")}
-      </p>
-
-      {preview.terms.map((row) => {
-        const choice = choiceOf(row.index);
-        const termDoc = document_.terms[row.index];
-        const termSelectable = row.status === "new";
-        const variantsSelectable =
-          row.status === "new" ? choice.includeTerm : row.status === "same";
-        return (
-          <FormSection
-            key={row.index}
-            title={
-              <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-                {row.canonical}
+    <div className="ui-dialog-form">
+      <div className="ui-form-group ui-form-group--flat">
+        {preview.terms.map((row) => {
+          const choice = choiceOf(row.index);
+          const termDoc = document_.terms[row.index];
+          const termSelectable = row.status === "new";
+          const variantsSelectable =
+            row.status === "new" ? choice.includeTerm : row.status === "same";
+          return (
+            <div key={row.index} className="ui-import-term">
+              <div className="ui-import-term__head">
+                <span className="ui-flat-block__title">{row.canonical}</span>
                 <StatusBadge status={row.status} />
-              </span>
-            }
-            footer={row.conflict}
-          >
-            {editable && row.status !== "same" && (
-              <FormRow
-                label={t("vocabulary.editor.canonical")}
-                control={
-                  <TextField
-                    aria-label={`${t("vocabulary.editor.canonical")}: ${row.canonical}`}
-                    value={termDoc.canonical}
-                    maxLength={64}
-                    onChange={(event) =>
-                      editDocument((doc) => {
-                        doc.terms[row.index].canonical = event.target.value;
-                      })
-                    }
-                    onBlur={() => void refreshPreview(text)}
-                  />
-                }
-              />
-            )}
-            {termSelectable && (
-              <FormRow
-                label={t("vocabulary.import.addTerm", { term: row.canonical })}
-                description={
-                  row.scope.domain
-                    ? t("vocabulary.scope.domain", { domain: row.scope.domain })
-                    : t("vocabulary.scope.global")
-                }
-                control={
-                  <Toggle
-                    checked={choice.includeTerm}
-                    ariaLabel={t("vocabulary.import.addTerm", { term: row.canonical })}
-                    onChange={(includeTerm) => setChoice(row.index, { ...choice, includeTerm })}
-                  />
-                }
-              />
-            )}
-            {row.variants.map((variant) => {
-              const variantDoc = termDoc.variants[variant.index];
-              const label = t("vocabulary.editor.variantApprove", {
-                source: variant.source,
-                target: row.canonical,
-              });
-              return (
+              </div>
+              {row.conflict && <p className="ui-import-term__note">{row.conflict}</p>}
+              {editable && row.status !== "same" && (
                 <FormRow
-                  key={variant.index}
-                  label={
-                    <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-                      {label}
-                      <StatusBadge status={variant.status} />
-                    </span>
-                  }
-                  description={
-                    variant.conflict ??
-                    (editable ? undefined : variant.contextWords.join(", ") || undefined)
-                  }
+                  label={t("vocabulary.editor.canonical")}
                   control={
-                    <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-                      {editable && variant.status === "new" && (
-                        <TextField
-                          aria-label={`${t("vocabulary.editor.variantContext")}: ${variant.source}`}
-                          placeholder={t("vocabulary.editor.variantContext")}
-                          value={variantDoc.contextWords.join(", ")}
-                          onChange={(event) =>
-                            editDocument((doc) => {
-                              doc.terms[row.index].variants[variant.index].contextWords =
-                                parseContextWords(event.target.value);
-                            })
-                          }
-                          onBlur={() => void refreshPreview(text)}
-                        />
-                      )}
-                      {isSelectable(variant.status) && (
-                        <Toggle
-                          checked={choice.variants.has(variant.index)}
-                          disabled={!variantsSelectable}
-                          ariaLabel={label}
-                          onChange={(on) => {
-                            const variants = new Set(choice.variants);
-                            if (on) variants.add(variant.index);
-                            else variants.delete(variant.index);
-                            setChoice(row.index, { ...choice, variants });
-                          }}
-                        />
-                      )}
-                    </span>
+                    <TextField
+                      aria-label={`${t("vocabulary.editor.canonical")}: ${row.canonical}`}
+                      value={termDoc.canonical}
+                      maxLength={64}
+                      onChange={(event) =>
+                        editDocument((doc) => {
+                          doc.terms[row.index].canonical = event.target.value;
+                        })
+                      }
+                      onBlur={() => void refreshPreview(text)}
+                    />
                   }
                 />
-              );
-            })}
-          </FormSection>
-        );
-      })}
-
-      {editable && (
-        <FormSection>
+              )}
+              {termSelectable && (
+                <FormRow
+                  label={t("vocabulary.import.addTerm", { term: row.canonical })}
+                  description={
+                    row.scope.domain
+                      ? t("vocabulary.scope.domain", { domain: row.scope.domain })
+                      : t("vocabulary.scope.global")
+                  }
+                  control={
+                    <Toggle
+                      checked={choice.includeTerm}
+                      ariaLabel={t("vocabulary.import.addTerm", { term: row.canonical })}
+                      onChange={(includeTerm) => setChoice(row.index, { ...choice, includeTerm })}
+                    />
+                  }
+                />
+              )}
+              {row.variants.map((variant) => {
+                const variantDoc = termDoc.variants[variant.index];
+                const label = t("vocabulary.editor.variantApprove", {
+                  source: variant.source,
+                  target: row.canonical,
+                });
+                return (
+                  <FormRow
+                    key={variant.index}
+                    label={
+                      <span className="ui-flat-block__head">
+                        {label}
+                        <StatusBadge status={variant.status} />
+                      </span>
+                    }
+                    description={
+                      variant.conflict ??
+                      (editable ? undefined : variant.contextWords.join(", ") || undefined)
+                    }
+                    control={
+                      <span className="ui-flat-block__head">
+                        {editable && variant.status === "new" && (
+                          <TextField
+                            aria-label={`${t("vocabulary.editor.variantContext")}: ${variant.source}`}
+                            placeholder={t("vocabulary.editor.variantContext")}
+                            value={variantDoc.contextWords.join(", ")}
+                            onChange={(event) =>
+                              editDocument((doc) => {
+                                doc.terms[row.index].variants[variant.index].contextWords =
+                                  parseContextWords(event.target.value);
+                              })
+                            }
+                            onBlur={() => void refreshPreview(text)}
+                          />
+                        )}
+                        {isSelectable(variant.status) && (
+                          <Toggle
+                            checked={choice.variants.has(variant.index)}
+                            disabled={!variantsSelectable}
+                            ariaLabel={label}
+                            onChange={(on) => {
+                              const variants = new Set(choice.variants);
+                              if (on) variants.add(variant.index);
+                              else variants.delete(variant.index);
+                              setChoice(row.index, { ...choice, variants });
+                            }}
+                          />
+                        )}
+                      </span>
+                    }
+                  />
+                );
+              })}
+            </div>
+          );
+        })}
+        {editable && (
           <FormRow
             label={t("vocabulary.starter.enable")}
             description={t("vocabulary.apply.toggleDesc")}
@@ -261,8 +240,8 @@ export function VocabularyImportReview({
               />
             }
           />
-        </FormSection>
-      )}
+        )}
+      </div>
 
       {notice && (
         <div className="ui-callout" role="status">
@@ -275,7 +254,7 @@ export function VocabularyImportReview({
         </div>
       )}
 
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
+      <div className="ui-dialog-actions">
         <Button onClick={() => onDone(null)}>{t("vocabulary.action.cancel")}</Button>
         <Button
           variant="primary"
@@ -285,6 +264,6 @@ export function VocabularyImportReview({
           {t("vocabulary.import.apply", { count: selection.length })}
         </Button>
       </div>
-    </section>
+    </div>
   );
 }

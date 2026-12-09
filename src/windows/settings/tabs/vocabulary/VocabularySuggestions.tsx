@@ -7,10 +7,10 @@ import {
 } from "../../../../lib/vocabulary";
 import { Button } from "../../../../ui/Button";
 import { FormRow } from "../../../../ui/FormRow";
-import { FormSection } from "../../../../ui/FormSection";
 import { SegmentedControl } from "../../../../ui/SegmentedControl";
 import { TextField } from "../../../../ui/TextField";
 import { Toggle } from "../../../../ui/Toggle";
+import { toast } from "../../../../ui/toast";
 
 function SuggestionReview({
   suggestion,
@@ -62,6 +62,7 @@ function SuggestionReview({
       const parsed = parseVocabularyError(failure);
       setError(parsed.message);
       setStale(parsed.code === "conflict");
+      toast.error("Не удалось обновить предложение", { description: parsed.message });
     } finally {
       setSaving(false);
     }
@@ -79,18 +80,22 @@ function SuggestionReview({
     "stt-hypothesis": "Гипотеза распознавания",
   }[suggestion.origin];
   return (
-    <FormSection title={suggestion.canonical}>
-      <p>
-        {status} · {origin} · записей: {suggestion.sourceCount}
-      </p>
-      {quotes.map((e) => (
-        <blockquote
-          key={e.id}
-          style={{ margin: "8px 0", color: "var(--text-secondary)", whiteSpace: "pre-wrap" }}
-        >
-          {e.quote}
-        </blockquote>
-      ))}
+    <div className="ui-suggestion">
+      <div className="ui-suggestion__head">
+        <span className="ui-flat-block__title">{suggestion.canonical}</span>
+        <span className="ui-suggestion__meta">
+          {status} · {origin} · записей: {suggestion.sourceCount}
+        </span>
+      </div>
+      {quotes.length ? (
+        <div className="ui-suggestion__quotes">
+          {quotes.map((e) => (
+            <blockquote key={e.id} className="ui-flat-quote">
+              {e.quote}
+            </blockquote>
+          ))}
+        </div>
+      ) : null}
       <FormRow
         label="Правильное написание"
         control={
@@ -167,20 +172,26 @@ function SuggestionReview({
           {error}
         </p>
       )}
-      {stale && (
-        <Button
-          onClick={() => {
-            setRevision(state.revision);
-            setStale(false);
-            setError("");
-          }}
-        >
-          Обновить версию и проверить заново
-        </Button>
-      )}
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="ui-section-actions">
+        {stale && (
+          <Button
+            className="ui-section-actions__leading"
+            onClick={() => {
+              setRevision(state.revision);
+              setStale(false);
+              setError("");
+            }}
+          >
+            Обновить версию и проверить заново
+          </Button>
+        )}
         {suggestion.status === "ready" && (
-          <Button disabled={saving || stale} onClick={() => void act("accept")}>
+          <Button
+            className={stale ? undefined : "ui-section-actions__leading"}
+            variant="primary"
+            disabled={saving || stale}
+            onClick={() => void act("accept")}
+          >
             {selected.size ? "Утвердить выбранные замены" : "Утвердить только термин"}
           </Button>
         )}
@@ -193,7 +204,7 @@ function SuggestionReview({
           </Button>
         )}
       </div>
-    </FormSection>
+    </div>
   );
 }
 
@@ -212,19 +223,22 @@ export function VocabularySuggestions({
       return rank[a.origin] - rank[b.origin] || b.sourceCount - a.sourceCount;
     });
   return (
-    <div>
-      <SegmentedControl
-        value={filter}
-        options={[
-          { value: "ready", label: "На проверку" },
-          { value: "collecting", label: "Собирают примеры" },
-          { value: "rejected", label: "Отклонённые" },
-          { value: "approved", label: "Утверждённые" },
-        ]}
-        onChange={setFilter}
-      />
+    <section className="ui-panel" aria-label="Предложения словаря">
+      <div className="ui-toolbar">
+        <SegmentedControl
+          ariaLabel="Статус предложений"
+          value={filter}
+          options={[
+            { value: "ready", label: "На проверку" },
+            { value: "collecting", label: "Собирают примеры" },
+            { value: "rejected", label: "Отклонённые" },
+            { value: "approved", label: "Утверждённые" },
+          ]}
+          onChange={setFilter}
+        />
+      </div>
       {!suggestions.length && (
-        <p className="ui-empty-state__hint">Предложений в этом списке пока нет</p>
+        <div className="ui-flat-empty">Предложений в этом списке пока нет</div>
       )}
       {suggestions.map((suggestion) => (
         <SuggestionReview
@@ -234,6 +248,6 @@ export function VocabularySuggestions({
           client={client}
         />
       ))}
-    </div>
+    </section>
   );
 }

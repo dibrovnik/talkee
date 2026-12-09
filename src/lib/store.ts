@@ -104,6 +104,7 @@ export interface HistoryListEntry {
   hasFilePath: boolean;
   callCapturePhase?: HistoryEntry["callCapturePhase"];
   summaryCount: number;
+  callBrief?: string;
 }
 
 export interface Speaker {
@@ -300,6 +301,8 @@ export interface AppSettings {
   llmLocalModelId: string;
   /** Default file transcription mode: split uploaded files by speakers */
   fileSpeakerDiarization: boolean;
+  /** Label remote call participants as Гость 1, Гость 2 when diarization is available. */
+  callSpeakerDiarization: boolean;
   /**
    * Typing speed in words per minute, used to estimate the time saved by
    * dictation. Optional: undefined means "not measured yet". Persisted values
@@ -321,6 +324,7 @@ const HISTORY_MAX_CALL_ENTRIES = 200;
 const HISTORY_MAX_LIVE_TRANSLATION_ENTRIES = 200;
 const HISTORY_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 export const HISTORY_MAX_SUMMARIES_PER_ENTRY = 3;
+export const AUTOMATIC_CALL_BRIEF_PROMPT_ID = "automatic-call-brief";
 export const HISTORY_MAX_VOICE_AUDIO_ENTRIES = 100;
 
 const MODIFIER_ORDER = ["Control", "Alt", "Shift", "Command"] as const;
@@ -777,7 +781,7 @@ export function needsHotkeySettingsMigration(
   return !savedSelectionHotkey || savedSelectionHotkey !== currentSelectionHotkey;
 }
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: "",
   apiAdapters: {},
   selectedApiAdapter: "openai",
@@ -804,7 +808,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   widgetPresentation: "pill",
   islandFallback: "island",
   textDisplay: "window",
-  theme: "system",
+  theme: "dark",
   language: DEFAULT_LANGUAGE,
   doubleTapTimeout: 400,
   style: "classic",
@@ -816,6 +820,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   llmEndpoint: "",
   llmLocalModelId: "",
   fileSpeakerDiarization: false,
+  callSpeakerDiarization: true,
   translation: {
     widgetEnabled: false,
     active: false,
@@ -1323,6 +1328,8 @@ export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
           : undefined,
     fileSpeakerDiarization:
       typeof raw.fileSpeakerDiarization === "boolean" ? raw.fileSpeakerDiarization : undefined,
+    callSpeakerDiarization:
+      typeof raw.callSpeakerDiarization === "boolean" ? raw.callSpeakerDiarization : undefined,
     translation: parseTranslationSettings(
       raw.translation,
       typeof raw.language === "string" ? raw.language : undefined,
@@ -1469,12 +1476,24 @@ export function toHistoryListEntry(entry: HistoryEntry): HistoryListEntry {
     hasCallTracks: Boolean(entry.callTracks?.length),
     hasFilePath: Boolean(entry.filePath),
     callCapturePhase: entry.callCapturePhase,
+    callBrief:
+      entry.source === "call"
+        ? entry.summaries?.find((summary) => summary.promptId === AUTOMATIC_CALL_BRIEF_PROMPT_ID)
+            ?.text
+        : undefined,
     summaryCount: Math.min(entry.summaries?.length ?? 0, HISTORY_MAX_SUMMARIES_PER_ENTRY),
   };
 }
 
 export function compactHistoryEntryForStorage(entry: HistoryEntry): HistoryEntry {
   const summaries = entry.summaries?.slice(0, HISTORY_MAX_SUMMARIES_PER_ENTRY);
+  const automaticBrief =
+    entry.source === "call"
+      ? entry.summaries?.find((summary) => summary.promptId === AUTOMATIC_CALL_BRIEF_PROMPT_ID)
+      : undefined;
+  if (summaries && automaticBrief && !summaries.includes(automaticBrief)) {
+    summaries[HISTORY_MAX_SUMMARIES_PER_ENTRY - 1] = automaticBrief;
+  }
   const raw = entry.raw ?? "";
   const cleaned = entry.cleaned ?? "";
   const shouldCompactRaw = raw === cleaned;
@@ -1958,7 +1977,14 @@ export async function addSummaryToEntry(
     updatedEntry = normalizeHistoryEntryFromStorage(
       compactHistoryEntryForStorage({
         ...item,
-        summaries: [summary, ...(item.summaries ?? [])],
+        summaries: [
+          summary,
+          ...(item.summaries ?? []).filter(
+            (previous) =>
+              summary.promptId !== AUTOMATIC_CALL_BRIEF_PROMPT_ID ||
+              previous.promptId !== AUTOMATIC_CALL_BRIEF_PROMPT_ID,
+          ),
+        ],
       }),
     );
     return updatedEntry;
@@ -2020,16 +2046,23 @@ export async function reconcileInterruptedProcessing(): Promise<boolean> {
   const history = await getHistoryForMutation();
   let changed = false;
   const reconciled = history.map((entry) => {
-    if (entry.status !== "processing") {
+    // A call row stuck in "recording" is always stale on startup: the runtime
+    // session does not survive an app restart. Without this the row has no
+    // delete/retry action and only the stop button remains.
+    const staleCallRecording = entry.source === "call" && entry.status === "recording";
+    if (entry.status !== "processing" && !staleCallRecording) {
       return entry;
     }
     changed = true;
     return {
       ...entry,
       status: "interrupted" as const,
+      callCapturePhase: undefined,
       errorMessage:
         entry.errorMessage ||
-        "Обработка прервана: приложение было закрыто. Можно запустить повторно.",
+        (staleCallRecording
+          ? "Запись созвона прервана: приложение было закрыто. Аудио и черновик сохранены, можно запустить повторно."
+          : "Обработка прервана: приложение было закрыто. Можно запустить повторно."),
     };
   });
 

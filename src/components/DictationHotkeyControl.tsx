@@ -1,7 +1,7 @@
-import type { ReactElement } from "react";
-
+import { type ReactElement, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import { type AppSettings, DEFAULT_HOTKEY, formatHotkeyLabel, getSettings } from "../lib/store";
+import { Button, Dialog } from "../ui";
 import { useHotkeyCapture } from "../windows/settings/useHotkeyCapture";
 import { HotkeyKeycaps } from "./HotkeyKeycaps";
 import { useLiveHotkeyPreview } from "./useLiveHotkeyPreview";
@@ -20,6 +20,7 @@ export function DictationHotkeyControl({
   livePreview?: boolean;
 }): ReactElement {
   const { t } = useI18n();
+  const [dialogOpen, setDialogOpen] = useState(false);
   const capture = useHotkeyCapture({
     target,
     logTag: "HOTKEY",
@@ -65,7 +66,7 @@ export function DictationHotkeyControl({
       ? `ui-hotkey-keycaps${capture.active ? " ui-hotkey-keycaps--active" : ""}`
       : `ui-input-hotkey${capture.active ? " ui-input-hotkey--active" : ""}`;
 
-  return (
+  const captureSurface = (
     <div className="ui-form-stack">
       {/* biome-ignore lint/a11y/useSemanticElements: custom hotkey-capture surface keeps its grid/keycaps layout; a <button> would change rendering. */}
       <div
@@ -122,5 +123,23 @@ export function DictationHotkeyControl({
         </div>
       )}
     </div>
+  );
+
+  if (appearance === "keycaps") return captureSurface;
+
+  return (
+    <Dialog
+      trigger={<Button className="ui-hotkey-trigger">{displayValue}</Button>}
+      title={t("settings.hotkey.title")}
+      description={t("settingsGeneralExtra.hotkey.pressNewCombo")}
+      open={dialogOpen}
+      onOpenChange={(open) => {
+        setDialogOpen(open);
+        if (open) void capture.start();
+        else if (capture.active) void capture.stop();
+      }}
+    >
+      {captureSurface}
+    </Dialog>
   );
 }

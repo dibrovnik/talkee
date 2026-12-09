@@ -64,6 +64,7 @@ export interface ProcessRecordingBlobParams {
 export interface ProcessRecordingBlobResult {
   durationSeconds: number;
   hasTranscription: boolean;
+  pasted?: boolean;
 }
 
 export interface RetryHistoryEntryResult {
@@ -704,6 +705,10 @@ export async function pasteWithDictationOverlay(
     const message = `Не удалось вставить текст автоматически: ${formatErrorMessage(error)}`;
     if (ticker) await safeOverlay(() => show({ requestId, status: "error", text, message }));
     else if (stream) await safeOverlay(() => stream.showError(text, message));
+    else {
+      await safeOverlay(() => show({ requestId, status: "dictating", text }));
+      await safeOverlay(() => show({ requestId, status: "error", text, message }));
+    }
     return true;
   }
 }
@@ -887,7 +892,7 @@ export async function processRecordingBlob({
         ? "Automatic paste command failed; latest text remains copyable from the idle widget"
         : "Automatic paste command completed without OS-level errors",
     );
-    return { durationSeconds, hasTranscription: true };
+    return { durationSeconds, hasTranscription: true, pasted: !pasteFailed };
   } catch (error) {
     if (handle.isCancelled() || isAbortError(error)) {
       logInfo("API", "Processing cancelled by user; marking entry interrupted");

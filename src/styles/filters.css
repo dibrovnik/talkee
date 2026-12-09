@@ -1,0 +1,643 @@
+/*
+ * Flat tools for the settings tabs.
+ *
+ * Every page section is one bordered Geist surface; the rows inside it are
+ * separated by hairlines, never wrapped in a second card. This file owns the
+ * toolbar row, the flat list/queue/term rows, the collapsible row used for
+ * long optional groups and the wide dialog modifier.
+ */
+
+/* ── Toolbar row ──────────────────────────────────────
+   Filters and search always share one row at the top of a section. */
+
+.ui-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+}
+
+html[data-window="settings"] .ui-toolbar > .ui-textfield {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+html[data-window="settings"] .ui-toolbar > .ui-select-trigger {
+  flex: 0 0 auto;
+}
+
+html[data-window="settings"] .ui-toolbar > .ui-button {
+  flex: 0 0 auto;
+}
+
+.ui-toolbar__end {
+  margin-left: auto;
+}
+
+.ui-form-note {
+  margin: 0;
+  padding: 0 16px 14px;
+}
+
+/* ── Panel: one bordered surface with a head and flat rows ── */
+
+.ui-panel {
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-lg);
+  background: var(--control-bg);
+  overflow: hidden;
+  animation: ui-panel-reveal 160ms var(--ease-standard);
+}
+
+@keyframes ui-panel-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ui-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.ui-panel__title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--label);
+  letter-spacing: -0.005em;
+}
+
+.ui-panel__meta {
+  color: var(--label-3);
+  font-size: 12px;
+}
+
+.ui-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ui-preview-trigger {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--separator);
+  background: transparent;
+  color: var(--label);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out);
+}
+
+.ui-preview-trigger:hover {
+  background: var(--control-muted);
+}
+
+.ui-preview-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ui-preview-trigger > span:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ui-preview-trigger .ui-panel__title,
+.ui-preview-trigger .ui-panel__meta {
+  display: block;
+}
+
+.ui-panel__body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Flat rows ──────────────────────────────────────── */
+
+.ui-flat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ui-flat-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  transition: background-color 140ms var(--ease-out);
+}
+
+.ui-flat-row + .ui-flat-row {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-flat-row:hover {
+  background: var(--control-muted);
+}
+
+.ui-flat-row--selected {
+  background: var(--control-muted);
+}
+
+.ui-flat-row--selected::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 2px;
+  background: var(--focus-ring);
+}
+
+.ui-flat-row__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ui-flat-row__main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ui-flat-row__title {
+  color: var(--label);
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+}
+
+.ui-flat-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.ui-flat-row__dot {
+  color: var(--label-3);
+}
+
+.ui-flat-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+html[data-window="settings"] .ui-flat-row__actions .ui-button {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--label-3);
+  box-shadow: none;
+}
+
+html[data-window="settings"] .ui-flat-row__actions .ui-button:hover:not(:disabled) {
+  background: var(--control-muted-strong);
+  border-color: transparent;
+  color: var(--label);
+}
+
+html[data-window="settings"] .ui-flat-row__actions .ui-button--destructive:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ui-flat-row__text {
+  color: var(--label-2);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ui-flat-row__error {
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ui-flat-empty {
+  padding: 24px 16px;
+  color: var(--label-3);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.ui-flat-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--label-3);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 140ms var(--ease-out);
+}
+
+.ui-flat-expand:hover {
+  color: var(--label);
+}
+
+.ui-flat-expand svg {
+  transition: transform 160ms var(--ease-out);
+}
+
+.ui-flat-expand[data-state="open"] svg {
+  transform: rotate(180deg);
+}
+
+.ui-panel__body > .ui-inline-note,
+.ui-panel > .ui-inline-note {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--separator);
+}
+
+/* ── Block: a sub-group inside a surface, separated by a hairline ── */
+
+.ui-flat-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.ui-flat-block + .ui-flat-block {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-flat-block__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ui-flat-block__title {
+  color: var(--label);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.ui-flat-block__meta {
+  color: var(--label-3);
+  font-size: 12px;
+}
+
+.ui-flat-quote {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--separator);
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── Grouped blocks that hold form rows ───────────────
+   The rows keep the section padding, so the block itself stays unpadded
+   and only its own header/quote get the inset. */
+
+.ui-import-term + .ui-import-term {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-import-term__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 14px 16px 4px;
+}
+
+.ui-import-term__note {
+  margin: 0 16px 8px;
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ui-import-term + .ui-form-row {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-suggestion + .ui-suggestion {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-suggestion__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 14px 16px 4px;
+}
+
+.ui-suggestion__meta {
+  color: var(--label-3);
+  font-size: 12px;
+}
+
+.ui-suggestion__quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px 6px;
+}
+
+.ui-suggestion > .ui-form-feedback {
+  margin: 0 16px 8px;
+}
+
+/* ── Section actions under a list ───────────────────── */
+
+.ui-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-top: 1px solid var(--separator);
+}
+
+.ui-section-actions__leading {
+  margin-right: auto;
+}
+
+.ui-flat-block > .ui-section-actions {
+  justify-content: flex-end;
+  margin-top: 2px;
+  padding: 0;
+  border-top: 0;
+}
+
+/* ── Collapsible row for a long optional group ──────── */
+
+.ui-collapse {
+  display: block;
+}
+
+.ui-collapse__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 0;
+  border-top: 1px solid var(--separator);
+  background: transparent;
+  color: var(--label);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out);
+}
+
+.ui-collapse__trigger:hover {
+  background: var(--control-muted);
+}
+
+.ui-collapse__trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ui-collapse__title {
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+
+.ui-collapse__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--label-3);
+  font-size: 12.5px;
+}
+
+.ui-collapse__chevron {
+  color: var(--label-3);
+  transition: transform 160ms var(--ease-out);
+}
+
+.ui-collapse__trigger[data-state="open"] .ui-collapse__chevron {
+  transform: rotate(180deg);
+}
+
+.ui-preview-trigger[data-state="open"] .ui-collapse__chevron {
+  transform: rotate(180deg);
+}
+
+.ui-collapse__content > .ui-form-row:first-child {
+  border-top: 1px solid var(--separator);
+}
+
+/* ── Queue rows (file transcription) ────────────────── */
+
+.ui-queue-row {
+  padding-block: 10px;
+}
+
+.ui-queue-row__file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ui-queue-row__name {
+  color: var(--label);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Choice list hover (style presets) ──────────────── */
+
+html[data-window="settings"] .ui-choice {
+  transition: background-color 140ms var(--ease-out);
+}
+
+html[data-window="settings"] .ui-choice:hover {
+  background: var(--control-muted);
+}
+
+html[data-window="settings"] .ui-choice--active:hover {
+  background: var(--control-muted-strong);
+}
+
+html[data-window="settings"] .ui-choice__check svg {
+  animation: ui-choice-check-in 160ms var(--ease-standard);
+}
+
+@keyframes ui-choice-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ── Dialog modifiers ───────────────────────────────── */
+
+html[data-window="settings"] .ui-dialog-content--wide {
+  width: min(640px, calc(100vw - 48px));
+}
+
+.ui-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ui-dialog-form .ui-form-group {
+  overflow: hidden;
+}
+
+/* A form group without its own border: rows separated by hairlines, used
+   inside a dialog surface so a card never sits inside a card. */
+html[data-window="settings"] .ui-form-group--flat {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.ui-flat-block + .ui-form-row {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-form-row + .ui-flat-block {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-variant {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.ui-variant + .ui-variant {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-toolbar + .ui-variant {
+  border-top: 1px solid var(--separator);
+}
+
+.ui-variant__field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-variant__label {
+  min-width: 140px;
+  color: var(--label-2);
+  font-size: 13px;
+}
+
+.ui-variant__switches {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.ui-variant__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ui-dialog-note {
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.ui-dialog-requirements {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-flat-row,
+  .ui-collapse__trigger,
+  .ui-collapse__chevron,
+  .ui-preview-trigger,
+  .ui-flat-expand,
+  .ui-flat-expand svg,
+  html[data-window="settings"] .ui-choice {
+    transition: none;
+  }
+
+  html[data-window="settings"] .ui-choice__check svg {
+    animation: none;
+  }
+
+  .ui-panel {
+    animation: none;
+  }
+}
+
+/* Hairline between a toolbar row and the rows below it. */
+.ui-form-group > .ui-toolbar + .ui-flat-list,
+.ui-form-group > .ui-toolbar + .ui-flat-block,
+.ui-panel > .ui-toolbar + .ui-flat-list,
+.ui-panel > .ui-toolbar + .ui-flat-block,
+.ui-panel > .ui-toolbar + .ui-choice-list,
+.ui-panel__body > .ui-toolbar + .ui-flat-list,
+.ui-panel__body > .ui-toolbar + .ui-flat-block {
+  border-top: 1px solid var(--separator);
+}

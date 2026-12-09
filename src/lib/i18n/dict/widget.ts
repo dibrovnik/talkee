@@ -1,4 +1,7 @@
 export const widget = {
+  "widget.listening": { ru: "Слушаю", en: "Listening" },
+  "widget.processing": { ru: "Обрабатываю", en: "Processing" },
+  "widget.pasted": { ru: "Вставлено", en: "Pasted" },
   // ── Widget.tsx: microphone start errors (call capture) ──────────────────
   "widget.mic.permissionDenied": {
     ru: "Разрешите микрофон для записи созвона.",

@@ -1,9 +1,12 @@
-import { listen } from "@tauri-apps/api/event";
+import { Collapsible } from "@animate-ui/react/primitives/radix-ui/collapsible";
+import { emit, listen } from "@tauri-apps/api/event";
+import { MotionConfig, motion, useReducedMotion } from "motion/react";
 import type { ReactElement } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { TypingSpeedTest } from "../../../components/TypingSpeedTest";
 import { SETTINGS_UPDATED_EVENT } from "../../../lib/hotkeyEvents";
 import { useI18n } from "../../../lib/i18n";
+import { IconChartBar, IconChevronDown } from "../../../lib/icons";
 import { logError } from "../../../lib/logger";
 import { getTranscriptionStats, STATS_UPDATED_EVENT } from "../../../lib/stats";
 import {
@@ -22,16 +25,19 @@ import {
   MAX_TYPING_WPM,
   MIN_TYPING_WPM,
   normalizeTypingWpm,
+  SUGGESTED_TYPING_WPM,
   type TypingSavings,
 } from "../../../lib/typingSpeed";
-import { formatDurationMs } from "../../../lib/utils";
 import { Button } from "../../../ui/Button";
-import { FormSection } from "../../../ui/FormSection";
 import { SegmentedControl } from "../../../ui/SegmentedControl";
 import { SelectMenu } from "../../../ui/SelectMenu";
+import { TextField } from "../../../ui/TextField";
+import { toast } from "../../../ui/toast";
+import "../../../styles/stats.css";
 import {
   chartMaximum,
-  chartSlotWidth,
+  formatStatsDurationShort,
+  formatStatsSeconds,
   STATS_PERIOD_DAYS,
   STATS_SOURCE_KEYS,
   type StatsPeriodValue,
@@ -39,149 +45,165 @@ import {
   statModelLabel,
 } from "./statsTabView";
 
-/** Height of the chart plot area; bar widths are derived from the sample count. */
-const CHART_HEIGHT = 120;
-const CHART_GAP = 2;
+const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+
+type ChartMode = "words" | "time";
 
 interface StatsTabState {
   stats: TranscriptionStats;
   loaded: boolean;
 }
 
-function formatSeconds(seconds: number): string {
-  return formatDurationMs(Math.round(Math.max(0, seconds) * 1000), "ru");
-}
-
 /**
- * Renders a bar chart as plain SVG: no chart library, no third-party requests.
- * The same numbers are always available as text through the caller's summary.
+ * HTML bar chart: one column per day, animated from the baseline. The same
+ * numbers stay available as text in the collapsible table, so the plot itself
+ * is a visual summary rather than the only way to read the data.
  */
-function SvgBarChart({
+function AnimatedBarChart({
   points,
-  primary,
-  secondary,
+  mode,
+  reduceMotion,
   ariaLabel,
+  tooltip,
 }: {
   points: StatsDailyPoint[];
-  primary: (point: StatsDailyPoint) => number;
-  secondary: (point: StatsDailyPoint) => number;
+  mode: ChartMode;
+  reduceMotion: boolean | null;
   ariaLabel: string;
+  tooltip: (point: StatsDailyPoint) => string;
 }): ReactElement {
-  const width = 100;
-  const plotHeight = CHART_HEIGHT;
-  const max = chartMaximum(points.flatMap((point) => [primary(point), secondary(point)]));
-  const slot = chartSlotWidth(points.length, width);
-  const barWidth = Math.max(0.5, slot - CHART_GAP);
+  const max = chartMaximum(
+    points.flatMap((point) =>
+      mode === "words" ? [point.words] : [point.audioSec, point.processingSec],
+    ),
+  );
+  const heightOf = (value: number): string =>
+    max > 0 && value > 0 ? `${Math.min(100, (value / max) * 100)}%` : "0%";
 
   return (
-    <svg
+    <div
+      className={["stats-chart__plot", points.length > 120 ? "stats-chart__plot--dense" : ""]
+        .filter(Boolean)
+        .join(" ")}
       role="img"
       aria-label={ariaLabel}
-      viewBox={`0 0 ${width} ${plotHeight}`}
-      preserveAspectRatio="none"
-      style={{ width: "100%", height: CHART_HEIGHT, display: "block" }}
     >
-      {max <= 0 ? (
-        <line
-          x1={0}
-          y1={plotHeight - 1}
-          x2={width}
-          y2={plotHeight - 1}
-          stroke="var(--separator)"
-          strokeWidth={0.5}
-        />
-      ) : (
-        points.map((point, index) => {
-          const x = index * slot;
-          const primaryValue = primary(point);
-          const secondaryValue = secondary(point);
-          const primaryHeight = (primaryValue / max) * (plotHeight - 2);
-          const secondaryHeight = (secondaryValue / max) * (plotHeight - 2);
-          return (
-            <g key={point.day}>
-              <rect
-                x={x}
-                y={plotHeight - primaryHeight}
-                width={barWidth}
-                height={primaryHeight}
-                fill="var(--accent)"
+      {points.map((point, index) => (
+        <div
+          className="stats-chart__column"
+          key={point.day}
+          title={tooltip(point)}
+          aria-hidden="true"
+        >
+          <div className="stats-chart__bars">
+            {mode === "words" ? (
+              <motion.span
+                className="stats-chart__bar stats-chart__bar--primary"
+                style={{ height: heightOf(point.words), minHeight: point.words > 0 ? 2 : 0 }}
+                initial={reduceMotion ? false : { scaleY: 0 }}
+                animate={{ scaleY: 1 }}
+                transition={{
+                  duration: 0.28,
+                  ease: EASE_OUT,
+                  delay: reduceMotion ? 0 : Math.min(index * 0.004, 0.16),
+                }}
               />
-              <rect
-                x={x + barWidth / 2}
-                y={plotHeight - secondaryHeight}
-                width={barWidth / 2}
-                height={secondaryHeight}
-                fill="var(--success)"
-                opacity={0.7}
-              />
-            </g>
-          );
-        })
-      )}
-    </svg>
-  );
-}
-
-function MetricTile({ label, value }: { label: string; value: string }): ReactElement {
-  return (
-    <div className="ui-metric" style={{ display: "grid", gap: 2 }}>
-      <div className="ui-form-field__label">{label}</div>
-      <div style={{ fontSize: 20, fontWeight: 600 }}>{value}</div>
+            ) : (
+              <>
+                <motion.span
+                  className="stats-chart__bar stats-chart__bar--audio"
+                  style={{
+                    height: heightOf(point.audioSec),
+                    minHeight: point.audioSec > 0 ? 2 : 0,
+                  }}
+                  initial={reduceMotion ? false : { scaleY: 0 }}
+                  animate={{ scaleY: 1 }}
+                  transition={{
+                    duration: 0.28,
+                    ease: EASE_OUT,
+                    delay: reduceMotion ? 0 : Math.min(index * 0.004, 0.16),
+                  }}
+                />
+                <motion.span
+                  className="stats-chart__bar stats-chart__bar--processing"
+                  style={{
+                    height: heightOf(point.processingSec),
+                    minHeight: point.processingSec > 0 ? 2 : 0,
+                  }}
+                  initial={reduceMotion ? false : { scaleY: 0 }}
+                  animate={{ scaleY: 1 }}
+                  transition={{
+                    duration: 0.28,
+                    ease: EASE_OUT,
+                    delay: reduceMotion ? 0 : Math.min(index * 0.004 + 0.04, 0.2),
+                  }}
+                />
+              </>
+            )}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
 
-function SavingsBlock({
-  savings,
-  onOpenTest,
+function SummaryTile({
+  label,
+  value,
+  reduceMotion,
 }: {
-  savings: TypingSavings;
-  onOpenTest: () => void;
+  label: string;
+  value: string;
+  reduceMotion: boolean | null;
 }): ReactElement {
-  const { t } = useI18n();
+  return (
+    <div className="stats-summary__item">
+      <span className="stats-summary__label">{label}</span>
+      <motion.span
+        key={value}
+        className="stats-summary__value"
+        initial={reduceMotion ? false : { opacity: 0, y: 3 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.18, ease: EASE_OUT }}
+      >
+        {value}
+      </motion.span>
+    </div>
+  );
+}
+
+function SavingsNotes({ savings }: { savings: TypingSavings }): ReactElement {
+  const { t, lang } = useI18n();
+
+  if (savings.status === "no-speed") {
+    return <p className="stats-savings__hint">{t("statsTab.savings.noSpeed")}</p>;
+  }
+  if (savings.status === "no-data") {
+    return <p className="stats-savings__hint">{t("statsTab.savings.noData")}</p>;
+  }
 
   return (
-    <div className="ui-form-stack" style={{ display: "grid", gap: 8 }}>
-      {savings.status === "no-speed" ? (
-        <div className="ui-inline-note">{t("statsTab.savings.noSpeed")}</div>
-      ) : savings.status === "no-data" ? (
-        <div className="ui-inline-note">{t("statsTab.savings.noData")}</div>
-      ) : (
-        <>
-          <div style={{ fontSize: 20, fontWeight: 600 }}>
-            {t("statsTab.savings.value", { time: formatSeconds(savings.savingsSec) })}
-          </div>
-          <div className="ui-form-field__label">
-            {t("statsTab.savings.costNote", {
-              audio: formatSeconds(savings.audioSec),
-              processing: formatSeconds(savings.processingSec),
-            })}
-          </div>
-        </>
-      )}
-
+    <div className="stats-savings__notes">
+      <span>
+        {t("statsTab.savings.costNote", {
+          audio: formatStatsDurationShort(savings.audioSec, lang),
+          processing: formatStatsDurationShort(savings.processingSec, lang),
+        })}
+      </span>
       {savings.status === "incomplete" ? (
-        <div className="ui-inline-note">
-          {t("statsTab.savings.incomplete", { count: String(savings.incompleteCount) })}
-        </div>
+        <span>{t("statsTab.savings.incomplete", { count: String(savings.incompleteCount) })}</span>
       ) : null}
-
       {savings.typingWpm !== undefined ? (
-        <div className="ui-form-section__footer">
-          {t("statsTab.savings.formula", { wpm: String(savings.typingWpm) })}
-        </div>
+        <span>{t("statsTab.savings.formula", { wpm: String(savings.typingWpm) })}</span>
       ) : null}
-      <div className="ui-form-section__footer">{t("statsTab.savings.manualNote")}</div>
-
-      <div className="ui-form-actions" style={{ display: "flex", gap: 8 }}>
-        <Button onClick={onOpenTest}>{t("statsTab.typing.openTest")}</Button>
-      </div>
+      <span>{t("statsTab.savings.manualNote")}</span>
     </div>
   );
 }
 
 export function StatsTab(): ReactElement {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const reduceMotion = useReducedMotion();
   const [period, setPeriod] = useState<StatsPeriodValue>("30");
   const [source, setSource] = useState<StatSourceKey | "">("");
   const [model, setModel] = useState<string>("");
@@ -193,6 +215,8 @@ export function StatsTab(): ReactElement {
   const [typingDraft, setTypingDraft] = useState("");
   const [typingError, setTypingError] = useState("");
   const [testOpen, setTestOpen] = useState(false);
+  const [chartMode, setChartMode] = useState<ChartMode>("words");
+  const [tableOpen, setTableOpen] = useState(false);
 
   const reload = useCallback(async (): Promise<void> => {
     const [stats, loadedSettings] = await Promise.all([
@@ -261,23 +285,56 @@ export function StatsTab(): ReactElement {
     [state.stats, settings?.typingWpm],
   );
 
+  const number = useMemo(() => new Intl.NumberFormat(lang), [lang]);
+  const axisDay = useMemo(
+    () =>
+      new Intl.DateTimeFormat(lang === "en" ? "en-US" : "ru-RU", {
+        day: "numeric",
+        month: "short",
+      }),
+    [lang],
+  );
+
   const hasData = totals.completedCount > 0 || totals.words > 0;
   const filtered = source !== "" || model !== "";
-  const wordsSummary = series
-    .filter((point) => point.words > 0)
-    .map((point) => `${point.day}: ${point.words}`)
-    .join("; ");
+
+  const rangeLabel = useMemo(() => {
+    if (series.length === 0) return "";
+    const first = new Date(`${series[0].day}T00:00:00`);
+    const last = new Date(`${series[series.length - 1].day}T00:00:00`);
+    if (Number.isNaN(first.getTime()) || Number.isNaN(last.getTime())) return "";
+    return `${axisDay.format(first)} — ${axisDay.format(last)}`;
+  }, [series, axisDay]);
+
+  const chartTitle = chartMode === "words" ? t("statsTab.chart.words") : t("statsTab.chart.time");
+  const chartAria = t("statsExtra.chart.aria", { title: chartTitle });
+  const plotKey = `${chartMode}-${period}-${source}-${model}`;
+
+  const chartTooltip = (point: StatsDailyPoint): string => {
+    const date = axisDay.format(new Date(`${point.day}T00:00:00`));
+    if (chartMode === "words") {
+      return t("statsExtra.chart.tooltipWords", {
+        date,
+        words: number.format(point.words),
+      });
+    }
+    return t("statsExtra.chart.tooltipTime", {
+      date,
+      audio: formatStatsDurationShort(point.audioSec, lang),
+      processing: formatStatsDurationShort(point.processingSec, lang),
+    });
+  };
 
   const saveTypingWpm = (): void => {
     const parsed = Number(typingDraft.replace(",", "."));
     const normalized = normalizeTypingWpm(parsed);
     if (normalized === undefined) {
-      setTypingError(
-        t("statsTab.typing.invalid", {
-          min: String(MIN_TYPING_WPM),
-          max: String(MAX_TYPING_WPM),
-        }),
-      );
+      const message = t("statsTab.typing.invalid", {
+        min: String(MIN_TYPING_WPM),
+        max: String(MAX_TYPING_WPM),
+      });
+      setTypingError(message);
+      toast.error(message);
       return;
     }
     setTypingError("");
@@ -287,22 +344,47 @@ export function StatsTab(): ReactElement {
         await saveSettings({ typingWpm: normalized });
         setSettings((current) => (current ? { ...current, typingWpm: normalized } : current));
         setTypingDraft("");
+        await emit(SETTINGS_UPDATED_EVENT).catch(() => null);
+        toast.success(t("stats.typing.saved", { wpm: String(normalized) }));
       } catch (error) {
         void logError("STATS_TAB", `Failed to save typing speed: ${String(error)}`);
-        setTypingError(t("stats.typing.saveFailed"));
+        const message = t("stats.typing.saveFailed");
+        setTypingError(message);
+        toast.error(message);
       }
     })();
   };
 
-  return (
-    <div className="ui-tab">
-      <div className="ui-page-header">
-        <h2 className="ui-page-header__title">{t("statsTab.page.title")}</h2>
-        <div className="ui-page-header__desc">{t("statsTab.page.desc")}</div>
-      </div>
+  const summaryTiles = [
+    { key: "words", label: t("statsTab.metric.words"), value: number.format(totals.words) },
+    {
+      key: "completed",
+      label: t("statsTab.metric.completed"),
+      value: number.format(totals.completedCount),
+    },
+    {
+      key: "audio",
+      label: t("statsTab.metric.audio"),
+      value: formatStatsDurationShort(totals.audioSec, lang),
+    },
+    {
+      key: "processing",
+      label: t("statsTab.metric.processing"),
+      value: formatStatsDurationShort(totals.processingSec, lang),
+    },
+  ];
 
-      <FormSection title={t("statsTab.period.label")}>
-        <div className="ui-form-stack" style={{ display: "grid", gap: 12 }}>
+  const hasSavings = savings.status === "ok" || savings.status === "incomplete";
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="ui-tab stats-page">
+        <div className="ui-page-header">
+          <h2 className="ui-page-header__title">{t("statsTab.page.title")}</h2>
+          <div className="ui-page-header__desc">{t("statsTab.page.desc")}</div>
+        </div>
+
+        <div className="stats-toolbar">
           <SegmentedControl<StatsPeriodValue>
             value={period}
             ariaLabel={t("statsTab.period.label")}
@@ -314,17 +396,10 @@ export function StatsTab(): ReactElement {
             ]}
             onChange={setPeriod}
           />
-          <div
-            style={{
-              display: "grid",
-              gap: 12,
-              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            }}
-          >
-            {/* Radix renders a button, not a form control, so the visible text
-                is a plain caption and the accessible name comes from ariaLabel. */}
-            <div className="ui-form-stack" style={{ display: "grid", gap: 4 }}>
-              <span className="ui-form-field__label">{t("statsTab.filter.source")}</span>
+          <div className="stats-toolbar__selects">
+            {/* The visible text is the selected value; the field name is the
+              accessible name for Radix's button-based trigger. */}
+            <div className="stats-toolbar__field">
               <SelectMenu
                 value={source}
                 ariaLabel={t("statsTab.filter.source")}
@@ -332,8 +407,7 @@ export function StatsTab(): ReactElement {
                 onChange={(value) => setSource(value as StatSourceKey | "")}
               />
             </div>
-            <div className="ui-form-stack" style={{ display: "grid", gap: 4 }}>
-              <span className="ui-form-field__label">{t("statsTab.filter.model")}</span>
+            <div className="stats-toolbar__field">
               <SelectMenu
                 value={model}
                 ariaLabel={t("statsTab.filter.model")}
@@ -343,143 +417,233 @@ export function StatsTab(): ReactElement {
             </div>
           </div>
         </div>
-      </FormSection>
 
-      {!hasData ? (
-        <div className="ui-empty-state">
-          <div className="ui-empty-state__title">
-            {filtered ? t("statsTab.filterEmpty") : t("statsTab.empty")}
+        {!hasData ? (
+          <div className="ui-empty-state">
+            <div className="ui-empty-state__title">
+              {filtered ? t("statsTab.filterEmpty") : t("statsTab.empty")}
+            </div>
           </div>
-        </div>
-      ) : (
-        <>
-          <FormSection title={t("statsTab.chart.words")}>
-            <div style={{ display: "grid", gap: 12 }}>
-              <div
-                style={{
-                  display: "grid",
-                  gap: 16,
-                  gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
-                }}
-              >
-                <MetricTile label={t("statsTab.metric.words")} value={String(totals.words)} />
-                <MetricTile
-                  label={t("statsTab.metric.completed")}
-                  value={String(totals.completedCount)}
-                />
-                <MetricTile
-                  label={t("statsTab.metric.audio")}
-                  value={formatSeconds(totals.audioSec)}
-                />
-                <MetricTile
-                  label={t("statsTab.metric.processing")}
-                  value={formatSeconds(totals.processingSec)}
+        ) : (
+          <>
+            <motion.section
+              className="stats-block"
+              aria-label={t("statsExtra.summary.title")}
+              initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
+            >
+              <div className="stats-summary">
+                {summaryTiles.map((tile) => (
+                  <SummaryTile
+                    key={tile.key}
+                    label={tile.label}
+                    value={tile.value}
+                    reduceMotion={reduceMotion}
+                  />
+                ))}
+              </div>
+            </motion.section>
+
+            <motion.section
+              className="stats-block stats-chart"
+              aria-label={t("statsExtra.chart.title")}
+              initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: EASE_OUT, delay: reduceMotion ? 0 : 0.04 }}
+            >
+              <div className="stats-chart__head">
+                <div className="stats-chart__heading">
+                  <h3 className="stats-chart__title">{t("statsExtra.chart.title")}</h3>
+                  {rangeLabel ? <span className="stats-chart__meta">{rangeLabel}</span> : null}
+                </div>
+                <SegmentedControl<ChartMode>
+                  value={chartMode}
+                  ariaLabel={t("statsExtra.chart.title")}
+                  options={[
+                    { value: "words", label: t("statsExtra.chart.words") },
+                    { value: "time", label: t("statsExtra.chart.time") },
+                  ]}
+                  onChange={setChartMode}
                 />
               </div>
 
-              <SvgBarChart
-                points={series}
-                primary={(point) => point.words}
-                secondary={() => 0}
-                ariaLabel={t("statsTab.chart.words")}
-              />
-
-              {totals.missingAudioCount > 0 ? (
-                <div className="ui-form-section__footer">
-                  {t("statsTab.missing.audio", { count: String(totals.missingAudioCount) })}
+              {chartMode === "time" ? (
+                <div className="stats-chart__legend">
+                  <span className="stats-chart__legend-item">
+                    <span
+                      className="stats-chart__swatch stats-chart__swatch--audio"
+                      aria-hidden="true"
+                    />
+                    {t("statsExtra.chart.audio")}
+                  </span>
+                  <span className="stats-chart__legend-item">
+                    <span
+                      className="stats-chart__swatch stats-chart__swatch--processing"
+                      aria-hidden="true"
+                    />
+                    {t("statsExtra.chart.processing")}
+                  </span>
                 </div>
               ) : null}
-              {totals.missingProcessingCount > 0 ? (
-                <div className="ui-form-section__footer">
-                  {t("statsTab.missing.processing", {
-                    count: String(totals.missingProcessingCount),
-                  })}
+
+              <div className="stats-chart__plot-wrap">
+                <AnimatedBarChart
+                  key={plotKey}
+                  points={series}
+                  mode={chartMode}
+                  reduceMotion={reduceMotion}
+                  ariaLabel={chartAria}
+                  tooltip={chartTooltip}
+                />
+              </div>
+              {series.length > 0 ? (
+                <div className="stats-chart__axis" aria-hidden="true">
+                  <span>{axisDay.format(new Date(`${series[0].day}T00:00:00`))}</span>
+                  <span>
+                    {axisDay.format(new Date(`${series[series.length - 1].day}T00:00:00`))}
+                  </span>
                 </div>
               ) : null}
 
-              <details className="ui-disclosure-panel">
-                <summary className="ui-disclosure-panel__summary">
-                  {t("statsTab.chart.summaryTitle")}
-                </summary>
-                <div className="ui-disclosure-panel__body">
-                  <table className="b-table">
-                    <caption className="ui-form-field__label">{t("statsTab.chart.words")}</caption>
-                    <thead>
-                      <tr>
-                        <th>{t("statsTab.table.day")}</th>
-                        <th>{t("statsTab.metric.words")}</th>
-                        <th>{t("statsTab.metric.audio")}</th>
-                        <th>{t("statsTab.metric.processing")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {series.map((point) => (
-                        <tr key={point.day}>
-                          <td>{point.day}</td>
-                          <td>{point.words}</td>
-                          <td>{formatSeconds(point.audioSec)}</td>
-                          <td>{formatSeconds(point.processingSec)}</td>
+              <Collapsible.Root
+                open={tableOpen}
+                onOpenChange={setTableOpen}
+                className="stats-chart__table"
+              >
+                <div className="stats-chart__footer">
+                  <div className="stats-chart__notes">
+                    {totals.missingAudioCount > 0 ? (
+                      <span>
+                        {t("statsTab.missing.audio", { count: String(totals.missingAudioCount) })}
+                      </span>
+                    ) : null}
+                    {totals.missingProcessingCount > 0 ? (
+                      <span>
+                        {t("statsTab.missing.processing", {
+                          count: String(totals.missingProcessingCount),
+                        })}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <Collapsible.Trigger className="stats-chart__table-toggle">
+                    <IconChartBar size={13} aria-hidden="true" />
+                    {t("statsExtra.chart.table")}
+                    <IconChevronDown size={12} aria-hidden="true" />
+                  </Collapsible.Trigger>
+                </div>
+                <Collapsible.Content>
+                  <div className="stats-chart__table-wrap">
+                    <table className="stats-table" aria-label={t("statsTab.chart.summaryTitle")}>
+                      <thead>
+                        <tr>
+                          <th scope="col">{t("statsTab.table.day")}</th>
+                          <th scope="col" className="stats-table__num">
+                            {t("statsTab.metric.words")}
+                          </th>
+                          <th scope="col" className="stats-table__num">
+                            {t("statsExtra.chart.audio")}
+                          </th>
+                          <th scope="col" className="stats-table__num">
+                            {t("statsExtra.chart.processing")}
+                          </th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
+                      </thead>
+                      <tbody>
+                        {series.map((point) => (
+                          <tr key={point.day}>
+                            <td>{axisDay.format(new Date(`${point.day}T00:00:00`))}</td>
+                            <td className="stats-table__num">{number.format(point.words)}</td>
+                            <td className="stats-table__num">
+                              {formatStatsSeconds(point.audioSec, lang)}
+                            </td>
+                            <td className="stats-table__num">
+                              {formatStatsSeconds(point.processingSec, lang)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Collapsible.Content>
+              </Collapsible.Root>
+            </motion.section>
+          </>
+        )}
+
+        <motion.section
+          className="stats-block stats-savings"
+          aria-label={t("statsTab.savings.title")}
+          initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: EASE_OUT, delay: reduceMotion ? 0 : 0.08 }}
+        >
+          <div className="stats-savings__main">
+            <div className="stats-savings__body">
+              <span className="stats-savings__label">{t("statsExtra.savings.label")}</span>
+              <span className="stats-savings__value">
+                {hasSavings ? formatStatsDurationShort(savings.savingsSec, lang) : "—"}
+              </span>
             </div>
-          </FormSection>
-
-          <FormSection title={t("statsTab.chart.time")}>
-            <SvgBarChart
-              points={series}
-              primary={(point) => point.audioSec}
-              secondary={(point) => point.processingSec}
-              ariaLabel={`${t("statsTab.chart.time")}. ${
-                wordsSummary ? `${t("statsTab.chart.words")}: ${wordsSummary}` : ""
-              }`}
-            />
-          </FormSection>
-        </>
-      )}
-
-      <FormSection title={t("statsTab.savings.title")} footer={t("statsTab.legacyNote")}>
-        <SavingsBlock savings={savings} onOpenTest={() => setTestOpen(true)} />
-      </FormSection>
-
-      <FormSection title={t("statsTab.typing.manual")}>
-        <div style={{ display: "grid", gap: 8 }}>
-          <div className="ui-form-field__label">
-            {savings.typingWpm === undefined
-              ? t("statsTab.typing.notSet")
-              : t("statsTab.typing.current", { wpm: String(savings.typingWpm) })}
+            <Button onClick={() => setTestOpen(true)}>{t("statsTab.typing.openTest")}</Button>
           </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <input
-              className="ui-textfield"
-              inputMode="numeric"
-              aria-label={t("statsTab.typing.manual")}
-              placeholder={String(MIN_TYPING_WPM)}
-              value={typingDraft}
-              onChange={(event) => setTypingDraft(event.target.value)}
-              style={{ width: 120 }}
-            />
-            <Button onClick={saveTypingWpm} disabled={typingDraft.trim() === ""}>
-              {t("statsTab.typing.save")}
-            </Button>
-          </div>
-          {typingError ? <div className="ui-inline-error">{typingError}</div> : null}
-        </div>
-      </FormSection>
 
-      {testOpen ? (
-        <TypingSpeedTest
-          onClose={() => setTestOpen(false)}
-          onSaved={(wpm) => {
-            setTestOpen(false);
-            setTypingDraft("");
-            setSettings((current) => (current ? { ...current, typingWpm: wpm } : current));
-          }}
-        />
-      ) : null}
-    </div>
+          <div className="stats-savings__notes-wrap">
+            <SavingsNotes savings={savings} />
+          </div>
+
+          <div className="stats-savings__typing">
+            <div className="stats-typing__copy">
+              <span className="stats-typing__title">{t("statsExtra.typing.title")}</span>
+              <span className="stats-typing__status">
+                {savings.typingWpm === undefined
+                  ? t("statsExtra.typing.empty")
+                  : t("statsExtra.typing.value", { wpm: String(savings.typingWpm) })}
+              </span>
+            </div>
+            <form
+              className="stats-typing__form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                saveTypingWpm();
+              }}
+            >
+              <TextField
+                className="stats-typing__input"
+                inputMode="numeric"
+                aria-label={t("statsTab.typing.manual")}
+                placeholder={String(SUGGESTED_TYPING_WPM)}
+                value={typingDraft}
+                onChange={(event) => {
+                  setTypingDraft(event.target.value);
+                  if (typingError) setTypingError("");
+                }}
+              />
+              <Button type="submit" disabled={typingDraft.trim() === ""}>
+                {t("statsTab.typing.save")}
+              </Button>
+            </form>
+          </div>
+          {typingError ? (
+            <div className="stats-typing__error ui-inline-error">{typingError}</div>
+          ) : null}
+        </motion.section>
+
+        <p className="stats-page__note">{t("statsTab.legacyNote")}</p>
+
+        {testOpen ? (
+          <TypingSpeedTest
+            onClose={() => setTestOpen(false)}
+            onSaved={(wpm) => {
+              setTestOpen(false);
+              setTypingDraft("");
+              setSettings((current) => (current ? { ...current, typingWpm: wpm } : current));
+              toast.success(t("stats.typing.saved", { wpm: String(wpm) }));
+            }}
+          />
+        ) : null}
+      </div>
+    </MotionConfig>
   );
 }

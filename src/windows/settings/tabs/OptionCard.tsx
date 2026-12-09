@@ -1,6 +1,5 @@
-import { type KeyboardEvent, type ReactElement, type ReactNode, useState } from "react";
+import type { KeyboardEvent, ReactElement, ReactNode } from "react";
 
-import { useI18n } from "../../../lib/i18n";
 import { IconCheck } from "../../../lib/icons";
 
 interface OptionCardProps {
@@ -13,49 +12,23 @@ interface OptionCardProps {
   disabled?: boolean;
 }
 
-const CARD_TEXT_PREVIEW_LIMIT = 250;
-
-/**
- * Long card text (e.g. a prompt body) shown truncated with a Раскрыть/Скрыть
- * toggle — the same pattern as the history table. The toggle stops propagation so
- * it doesn't also trigger the card's own onClick (which selects the prompt).
- */
-function CollapsibleCardText({ text }: { text: string }): ReactElement {
-  const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
-  const tooLong = text.length > CARD_TEXT_PREVIEW_LIMIT;
-  const visible =
-    tooLong && !expanded ? `${text.slice(0, CARD_TEXT_PREVIEW_LIMIT).trimEnd()}...` : text;
-  return (
-    <div className="ui-expandable-text">
-      <span style={{ whiteSpace: "pre-wrap" }}>{visible}</span>
-      {tooLong && (
-        <button
-          type="button"
-          className="ui-disclosure-link"
-          onClick={(e) => {
-            e.stopPropagation();
-            setExpanded((v) => !v);
-          }}
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          {expanded ? t("mainTab.collapse") : t("mainTab.expand")}
-        </button>
-      )}
-    </div>
-  );
-}
-
 /** Radio-style list of `OptionCard` rows inside one grouped surface. */
 function OptionList({
   ariaLabel,
+  flat = false,
   children,
 }: {
   ariaLabel?: string;
+  /** Drops the group border so the list can live inside an existing panel. */
+  flat?: boolean;
   children: ReactNode;
 }): ReactElement {
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className="ui-form-group ui-choice-list">
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      className={[flat ? "" : "ui-form-group", "ui-choice-list"].filter(Boolean).join(" ")}
+    >
       {children}
     </div>
   );
@@ -112,4 +85,4 @@ function OptionCard({
   );
 }
 
-export { CollapsibleCardText, OptionCard, type OptionCardProps, OptionList };
+export { OptionCard, type OptionCardProps, OptionList };

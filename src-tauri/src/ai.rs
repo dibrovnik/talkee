@@ -2643,6 +2643,8 @@ pub struct ListSttModelsRequest {
 pub struct ListSttModelsResult {
     pub success: bool,
     pub models: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_model_bytes: Option<std::collections::BTreeMap<String, u64>>,
     pub message: String,
     pub whisper_endpoint: Option<String>,
 }
@@ -2658,11 +2660,12 @@ pub async fn list_stt_models(
     let effective_whisper_endpoint =
         managed_runtime_kind.map(|_| local_stt::resolve_stt_base_url_from_models_url(&models_url));
     if managed_runtime_kind.is_some() {
-        let mut models = local_stt::installed_model_ids(&app, req.local_models_dir.as_deref())?;
-        models.sort();
+        let sizes = local_stt::installed_model_bytes(&app, req.local_models_dir.as_deref())?;
+        let models = sizes.keys().cloned().collect();
         return Ok(ListSttModelsResult {
             success: true,
             models,
+            installed_model_bytes: Some(sizes),
             message: "Список локальных моделей прочитан с диска.".to_string(),
             whisper_endpoint: effective_whisper_endpoint,
         });
@@ -2709,6 +2712,7 @@ pub async fn list_stt_models(
         return Ok(ListSttModelsResult {
             success: false,
             models: Vec::new(),
+            installed_model_bytes: None,
             message: format!(
                 "STT endpoint вернул ошибку {} при чтении моделей: {}",
                 status.as_u16(),
@@ -2737,6 +2741,7 @@ pub async fn list_stt_models(
     Ok(ListSttModelsResult {
         success: true,
         models,
+        installed_model_bytes: None,
         message: "Список локальных моделей обновлен.".to_string(),
         whisper_endpoint: effective_whisper_endpoint,
     })
@@ -2825,6 +2830,7 @@ pub async fn warm_up_local_stt_runtime(
     Ok(ListSttModelsResult {
         success: true,
         models,
+        installed_model_bytes: None,
         message: "Локальный STT runtime готов к распознаванию.".to_string(),
         whisper_endpoint: Some(runtime_base_url),
     })

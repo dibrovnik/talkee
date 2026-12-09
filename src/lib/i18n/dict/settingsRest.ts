@@ -30,6 +30,9 @@ export const settingsRest = {
     en: "Processing stopped. You can run it again.",
   },
   "mainTab.historyTitle": { ru: "История записей", en: "Recording history" },
+  "mainTab.entryCount.one": { ru: "{count} запись", en: "{count} entry" },
+  "mainTab.entryCount.few": { ru: "{count} записи", en: "{count} entries" },
+  "mainTab.entryCount.many": { ru: "{count} записей", en: "{count} entries" },
   "mainTab.historyDescFilled": {
     ru: "Последние записи доступны для копирования и удаления.",
     en: "Recent recordings can be copied and deleted.",
@@ -39,15 +42,40 @@ export const settingsRest = {
     en: "No recordings yet. Start a recording with {hotkey}.",
   },
   "mainTab.clearAllConfirmTitle": {
-    ru: "Нажмите еще раз, чтобы очистить всю историю",
-    en: "Click again to clear all history",
+    ru: "Записи, итоги звонков и сохранённое аудио будут удалены.",
+    en: "This deletes recordings, call briefs and saved audio.",
   },
   "mainTab.clearAllTitle": {
     ru: "Очистить всю историю",
     en: "Clear all history",
   },
+  "mainTab.paste": { ru: "Вставить", en: "Paste" },
+  "mainTab.pasteDescription": {
+    ru: "Talkee переключится в предыдущее приложение и вставит выбранный текст.",
+    en: "Talkee will switch to the previous app and paste the selected text.",
+  },
   "mainTab.confirm": { ru: "Подтвердить", en: "Confirm" },
+  "mainTab.slideToClear": {
+    ru: "Сдвиньте, чтобы очистить",
+    en: "Slide to clear",
+  },
+  "mainTab.cleared": { ru: "Очищено", en: "Cleared" },
   "mainTab.clear": { ru: "Очистить", en: "Clear" },
+  "mainTab.deleted": { ru: "Запись удалена", en: "Entry deleted" },
+  "mainTab.restored": { ru: "Запись восстановлена", en: "Entry restored" },
+  "mainTab.restoreFailed": {
+    ru: "Не удалось восстановить запись",
+    en: "Could not restore the entry",
+  },
+  "mainTab.deleteFailed": { ru: "Не удалось удалить запись", en: "Could not delete the entry" },
+  "mainTab.historyCleared": { ru: "История очищена", en: "History cleared" },
+  "mainTab.clearFailed": { ru: "Не удалось очистить историю", en: "Could not clear history" },
+  "mainTab.copyFailed": { ru: "Не удалось скопировать текст", en: "Could not copy the text" },
+  "mainTab.pasteFailed": { ru: "Не удалось вставить текст", en: "Could not paste the text" },
+  "mainTab.historyLoadFailed": {
+    ru: "Не удалось загрузить историю",
+    en: "Could not load history",
+  },
   "mainTab.emptyTitle": { ru: "История пуста", en: "History is empty" },
   "mainTab.emptyHintBefore": {
     ru: "Записей пока нет. Удерживайте",

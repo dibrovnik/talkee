@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
 
 import {
   API_ADAPTERS,
+  type ApiAdapterId,
   apiAdapterById,
   apiAdaptersForDisplay,
   CUSTOM_API_MODEL_VALUE,
@@ -14,75 +16,133 @@ import {
   TEXT_MODEL_OPTIONS,
   TEXT_MODEL_PRESETS,
 } from "../windows/settings/tabs/settingsTabsTypes";
+import { STREAMING_STT_ADAPTERS } from "./realtimeModels";
 
-const CURATED_LOCAL_IDS = [
-  "nemotron-35-asr-streaming-06b",
-  "gigaam-v3-e2e-rnnt",
-  "whisper-large-v3-turbo",
+const CURATED_LOCAL_IDS = ["gigaam-v3-e2e-rnnt", "whisper-large-v3-turbo", "whisper-large-v3"];
+const CURATED_API_IDS: ApiAdapterId[] = [
+  "openai",
+  "groq",
+  "mistral",
+  "deepgram",
+  "elevenlabs",
+  "assemblyai",
 ];
 
 describe("curated local STT suggestions", () => {
-  it("offers exactly the three Russian-capable models, in order", () => {
+  it("offers the Russian-first line-up, in order", () => {
     expect(LOCAL_MODEL_OPTIONS.map((model) => model.id)).toEqual(CURATED_LOCAL_IDS);
     expect(LOCAL_MODEL_OPTIONS.map((model) => model.model)).toEqual([
-      "nvidia/nemotron-3.5-asr-streaming-0.6b",
       "ai-sage/GigaAM-v3",
       "whisper-large-v3-turbo",
+      "whisper-large-v3",
     ]);
   });
 
-  it("marks Nemotron as the main scenario and streaming only where it is real", () => {
-    const nemotron = LOCAL_MODEL_OPTIONS.find(
-      (model) => model.id === "nemotron-35-asr-streaming-06b",
-    );
+  it("recommends GigaAM for Russian and never fakes streaming", () => {
     const gigaam = LOCAL_MODEL_OPTIONS.find((model) => model.id === "gigaam-v3-e2e-rnnt");
     const whisperTurbo = LOCAL_MODEL_OPTIONS.find((model) => model.id === "whisper-large-v3-turbo");
 
-    expect(nemotron?.recommended).toBe(true);
-    expect(nemotron?.supportsStreaming).toBe(true);
-    // GigaAM and Whisper Turbo are batch models in the managed runtime; they must
-    // not be advertised as native streaming suggestions.
+    expect(gigaam?.recommended).toBe(true);
+    expect(gigaam?.russian).toBe(true);
+    // GigaAM and Whisper are batch models in the managed runtime; they must not
+    // be advertised as native streaming suggestions.
     expect(gigaam?.supportsStreaming).toBeFalsy();
     expect(whisperTurbo?.supportsStreaming).toBeFalsy();
+    expect(whisperTurbo?.russian).toBe(true);
     for (const model of LOCAL_MODEL_OPTIONS) {
       expect(model.runtimeReady).toBe(true);
       expect(model.purpose).not.toBe("diarization");
     }
   });
 
-  it("keeps the English-only and duplicate suggestions out of the visible list", () => {
+  it("keeps the English-only models out of the first screen but still listed", () => {
     expect(LOCAL_MODEL_OPTIONS.filter((model) => /English/i.test(model.languageLabel))).toEqual([]);
-    // They are still compiled in for compatibility — just not suggested anymore.
     expect(LEGACY_LOCAL_MODEL_OPTIONS.some((model) => /English/i.test(model.languageLabel))).toBe(
       true,
     );
+    // The full runtime catalog is exposed in the "all local models" group.
     expect(LEGACY_LOCAL_MODEL_OPTIONS.map((model) => model.id).sort()).toEqual(
       [
         "moonshine-streaming-small",
         "moonshine-streaming-tiny",
+        "nemotron-35-asr-streaming-06b",
         "nemotron-speech-streaming-en-06b",
         "parakeet-tdt-06b-v2",
         "parakeet-tdt-06b-v3",
         "qwen3-asr-06b",
         "whisper-base",
-        "whisper-large-v3",
         "whisper-medium",
         "whisper-small",
         "whisper-tiny",
       ].sort(),
     );
+    expect(
+      LEGACY_LOCAL_MODEL_OPTIONS.find((model) => model.id === "nemotron-35-asr-streaming-06b")
+        ?.recommended,
+    ).toBeUndefined();
+  });
+
+  it("only lists local ids that the Rust runtime catalog can download", () => {
+    const rustCatalogUrl = new URL("../../src-tauri/src/local_stt.rs", import.meta.url);
+    const rustCatalog = readFileSync(rustCatalogUrl, "utf8");
+    const supportedIds = new Set(
+      [...rustCatalog.matchAll(/\bid:\s*"([^"]+)"/g)].map((match) => match[1]),
+    );
+
+    for (const model of [...LOCAL_MODEL_OPTIONS, ...LEGACY_LOCAL_MODEL_OPTIONS]) {
+      expect(supportedIds.has(model.model)).toBe(true);
+    }
   });
 });
 
 describe("curated API STT suggestions", () => {
-  it("shows only [OI] and Groq", () => {
-    expect(API_ADAPTERS.map((adapter) => adapter.id)).toEqual(["openai", "groq"]);
+  it("shows the Russian-first adapters plus the realtime providers", () => {
+    expect(API_ADAPTERS.map((adapter) => adapter.id)).toEqual(CURATED_API_IDS);
+    expect(API_ADAPTERS[0]?.recommended).toBe(true);
     expect(API_ADAPTERS[0]?.recommendedModel).toBe("gpt-4o-transcribe");
-    expect(API_ADAPTERS[1]?.recommendedModel).toBe("whisper-large-v3-turbo");
+    expect(API_ADAPTERS.map((adapter) => adapter.id)).toContain("mistral");
     for (const adapter of API_ADAPTERS) {
       expect(adapter.models.length).toBeGreaterThan(0);
       expect(adapter.legacy).toBeFalsy();
     }
+  });
+
+  it("marks Russian models and keeps every suggested adapter on a wired path", () => {
+    for (const adapter of API_ADAPTERS) {
+      const realtime = STREAMING_STT_ADAPTERS.some((entry) => entry.id === adapter.id);
+      // Batch `GET /v1/models` + `/v1/audio/transcriptions` or the Rust
+      // realtime WebSocket — otherwise the adapter must not be a suggestion.
+      expect(Boolean(adapter.testable || realtime)).toBe(true);
+      expect(adapter.defaultEndpoint.length).toBeGreaterThan(0);
+      if (adapter.realtimeOnly) {
+        expect(realtime).toBe(true);
+      }
+    }
+
+    const russianModels = API_ADAPTERS.flatMap((adapter) =>
+      adapter.models.filter((model) => model.russian).map((model) => `${adapter.id}:${model.id}`),
+    );
+    // Only providers whose published language set includes Russian get the badge.
+    expect(russianModels.sort()).toEqual(
+      [
+        "assemblyai:universal-3-6-pro",
+        "elevenlabs:scribe_v2_realtime",
+        "elevenlabs:scribe_v3_live",
+        "groq:whisper-large-v3",
+        "groq:whisper-large-v3-turbo",
+        "openai:gpt-4o-mini-transcribe",
+        "openai:gpt-4o-transcribe",
+        "openai:gpt-realtime-whisper",
+        "openai:whisper-1",
+      ].sort(),
+    );
+    // Deepgram supports `ru` at the provider level, but the realtime socket does
+    // not send a language yet: no RU badge until that follow-up lands.
+    const deepgram = API_ADAPTERS.find((adapter) => adapter.id === "deepgram");
+    expect(deepgram?.models.some((model) => model.russian)).toBe(false);
+    // Voxtral does not list Russian: no badge, no claim.
+    const mistral = API_ADAPTERS.find((adapter) => adapter.id === "mistral");
+    expect(mistral?.models.some((model) => model.russian)).toBe(false);
   });
 
   it("keeps a manual endpoint and model available next to the suggestions", () => {
@@ -118,7 +178,7 @@ describe("text-processing presets", () => {
   });
 });
 
-describe("previously configured models survive the trimmed catalog", () => {
+describe("previously configured models survive the catalog changes", () => {
   it("resolves old local model ids and runtime ids", () => {
     expect(localModelOptionById("whisper-small")?.legacy).toBe(true);
     expect(localModelOptionForModel("whisper-small")?.legacy).toBe(true);
@@ -126,7 +186,7 @@ describe("previously configured models survive the trimmed catalog", () => {
     expect(localModelOptionForModel("Qwen/Qwen3-ASR-0.6B")?.id).toBe("qwen3-asr-06b");
     expect(localModelOptionForModel("moonshine-streaming-tiny")?.legacy).toBe(true);
     expect(localModelOptionById("nvidia/nemotron-3.5-asr-streaming-0.6b")).toBeUndefined();
-    expect(localModelOptionById("nemotron-35-asr-streaming-06b")?.recommended).toBe(true);
+    expect(localModelOptionById("nemotron-35-asr-streaming-06b")?.legacy).toBe(true);
     expect(localModelOptionForModel("gpt-4o-transcribe")).toBeUndefined();
   });
 
@@ -137,25 +197,22 @@ describe("previously configured models survive the trimmed catalog", () => {
     expect(LEGACY_API_ADAPTERS.length).toBeGreaterThan(0);
   });
 
-  it("keeps a saved adapter visible without promoting it to a suggestion", () => {
-    expect(apiAdaptersForDisplay("deepgram").map((adapter) => adapter.id)).toEqual([
-      "openai",
-      "groq",
-      "deepgram",
+  it("keeps a saved legacy adapter visible without promoting it to a suggestion", () => {
+    expect(apiAdaptersForDisplay("openai").map((adapter) => adapter.id)).toEqual(CURATED_API_IDS);
+    expect(apiAdaptersForDisplay("deepgram").map((adapter) => adapter.id)).toEqual(CURATED_API_IDS);
+    expect(apiAdaptersForDisplay("volcengine").map((adapter) => adapter.id)).toEqual([
+      ...CURATED_API_IDS,
+      "volcengine",
     ]);
-    expect(apiAdaptersForDisplay("deepgram")[2]?.legacy).toBe(true);
-    expect(apiAdaptersForDisplay("openai").map((adapter) => adapter.id)).toEqual([
-      "openai",
-      "groq",
-    ]);
-    expect(apiAdaptersForDisplay("").map((adapter) => adapter.id)).toEqual(["openai", "groq"]);
-    expect(apiAdaptersForDisplay("not-a-provider").map((adapter) => adapter.id)).toEqual([
-      "openai",
-      "groq",
-    ]);
+    const withLegacy = apiAdaptersForDisplay("volcengine");
+    expect(withLegacy[withLegacy.length - 1]?.legacy).toBe(true);
+    expect(apiAdaptersForDisplay("").map((adapter) => adapter.id)).toEqual(CURATED_API_IDS);
+    expect(apiAdaptersForDisplay("not-a-provider").map((adapter) => adapter.id)).toEqual(
+      CURATED_API_IDS,
+    );
   });
 
-  it("shows an installed or selected legacy model next to the curated three", () => {
+  it("shows an installed or selected legacy model next to the curated ones", () => {
     expect(localSttOptionsForDisplay().map((model) => model.id)).toEqual(CURATED_LOCAL_IDS);
     expect(
       localSttOptionsForDisplay({ selectedModel: "whisper-small" }).map((model) => model.id),
@@ -169,7 +226,7 @@ describe("previously configured models survive the trimmed catalog", () => {
     // A curated model is never duplicated, and an API model never leaks in here.
     expect(
       localSttOptionsForDisplay({
-        installedModelIds: ["nvidia/nemotron-3.5-asr-streaming-0.6b", "gpt-4o-transcribe"],
+        installedModelIds: ["ai-sage/GigaAM-v3", "gpt-4o-transcribe"],
       }).map((model) => model.id),
     ).toEqual(CURATED_LOCAL_IDS);
   });

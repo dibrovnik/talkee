@@ -1,7 +1,8 @@
+import { Collapsible } from "@animate-ui/react/primitives/radix-ui/collapsible";
 import { invoke } from "@tauri-apps/api/core";
-import { lazy, type ReactElement, Suspense } from "react";
+import { lazy, type ReactElement, Suspense, useState } from "react";
 
-import { LocalSttModelCard } from "../../../../components/LocalSttModelCard";
+import { ModelRow, ModelRowStatusNote } from "../../../../components/LocalSttModelCard";
 import { ModelCardDisclosureButton } from "../../../../components/ModelCardDisclosureButton";
 import {
   type Icon,
@@ -25,34 +26,39 @@ import {
 } from "../../../../lib/modelMode";
 import {
   hasVerifiedRealtimeCapability,
+  REALTIME_TRANSLATION_ADAPTERS,
   realtimeConfigurationFingerprint,
   STREAMING_STT_ADAPTERS,
 } from "../../../../lib/realtimeModels";
 import type { AppSettings, LocalModelSettings } from "../../../../lib/store";
 import { Badge } from "../../../../ui/Badge";
 import { Button } from "../../../../ui/Button";
-import { PopUpButton } from "../../../../ui/PopUpButton";
 import { SecureField } from "../../../../ui/SecureField";
 import { SegmentedControl } from "../../../../ui/SegmentedControl";
+import { SelectMenu } from "../../../../ui/SelectMenu";
 import { Spinner } from "../../../../ui/Spinner";
 import { TextField } from "../../../../ui/TextField";
+import { toast } from "../../../../ui/toast";
+import "../../../../styles/models.css";
 import { RealtimeTranslationModels } from "../RealtimeTranslationModels";
 import {
   type AdapterTestStatus,
   API_ADAPTER_DESCRIPTION_KEYS,
+  API_ADAPTERS,
   type ApiAdapterId,
   type ApiAdapterOption,
   apiAdapterById,
-  apiAdaptersForDisplay,
   CUSTOM_API_MODEL_VALUE,
+  LEGACY_API_ADAPTERS,
+  LEGACY_LOCAL_MODEL_OPTIONS,
   LOCAL_MODEL_DESCRIPTION_KEYS,
+  LOCAL_MODEL_OPTIONS,
   LOCAL_OTHER_COMPONENTS,
   LOCAL_RUNTIME_ENDPOINTS,
   LOCAL_STT_PRESET_MODEL,
   type LocalModelOption,
   type LocalOtherComponent,
   localModelOptionForModel,
-  localSttOptionsForDisplay,
   type ModelMode,
 } from "../settingsTabsTypes";
 import { useSettingsTabsState } from "../useSettingsTabsState";
@@ -64,6 +70,15 @@ const LocalLlmModels = lazy(() =>
   })),
 );
 
+type VisibleAdapterStatus = {
+  label: string;
+  color: string;
+  status: AdapterTestStatus;
+  isSelected: boolean;
+  message: string | null;
+  canLiveTest: boolean;
+};
+
 export function ModelsTab(): ReactElement | null {
   const {
     t,
@@ -73,10 +88,6 @@ export function ModelsTab(): ReactElement | null {
     setSttModeView,
     textModeView,
     setTextModeView,
-    localRecognitionKind,
-    setLocalRecognitionKind,
-    apiRecognitionKind,
-    setApiRecognitionKind,
     expandedApiAdapter,
     setExpandedApiAdapter,
     expandedLocalModel,
@@ -85,24 +96,26 @@ export function ModelsTab(): ReactElement | null {
     setExpandedLocalOtherComponent,
     pendingDeleteModel,
     setPendingDeleteModel,
-    testStatus,
     setTestStatus,
-    testMessage,
     setTestMessage,
     localInstalledModels,
     setLocalInstalledModels,
+    installedModelBytes,
     localTranslators,
     refreshLocalInstalledModels,
     refreshLocalTranslators,
     apiAdapterTestStates,
     setApiAdapterTestStates,
-    dirtyApiAdapters,
     setDirtyApiAdapters,
     apiAdapterEditRevisionsRef,
     localModelActionStates,
     setLocalModelActionStates,
     optimisticLocalInstalledModelsRef,
   } = useSettingsTabsState("model");
+
+  const [allProvidersOpen, setAllProvidersOpen] = useState<boolean | null>(null);
+  const [allLocalOpen, setAllLocalOpen] = useState<boolean | null>(null);
+  const [translationOpen, setTranslationOpen] = useState(false);
 
   if (!settings) return null;
 
@@ -112,12 +125,10 @@ export function ModelsTab(): ReactElement | null {
   const activeSttMode: ModelMode = resolveProcessingMode(settings);
   const visibleSttMode = sttModeView ?? activeSttMode;
   const isSttApiMode = visibleSttMode === "api";
-  const isSttLocalMode = visibleSttMode === "local";
   const activeTextMode: ModelMode = resolveTextProcessingMode(settings);
   const visibleTextMode = textModeView ?? activeTextMode;
   const isTextApiMode = visibleTextMode === "api";
   const selectedApiAdapterId = (settings.selectedApiAdapter || "openai") as ApiAdapterId;
-  const visibleApiAdapters = apiAdaptersForDisplay(selectedApiAdapterId);
   // In Local mode a local text (LLM) model is "selected" once llmEndpoint points
   // at a local runtime. Without it, transcription works but summarization can't.
   const localTextModelSelected = /127\.0\.0\.1|localhost/i.test(settings.llmEndpoint || "");
@@ -129,16 +140,6 @@ export function ModelsTab(): ReactElement | null {
   const localSttTargetModel =
     (settings.whisperModel || LOCAL_STT_PRESET_MODEL).trim() || LOCAL_STT_PRESET_MODEL;
   const localInstalledModelSet = new Set(localInstalledModels);
-  const localDownloadedModelIds = Object.entries(settings.localModels || {})
-    .filter(([, state]) => state?.status === "downloaded")
-    .map(([modelId]) => modelId);
-  // Curated suggestions plus anything installed or selected earlier, so a model
-  // that left the recommendation list does not disappear from the interface.
-  const visibleLocalModels = localSttOptionsForDisplay({
-    installedModelIds: localInstalledModels,
-    downloadedModelIds: localDownloadedModelIds,
-    selectedModel: localSttTargetModel,
-  });
   const localModelsDir = (settings.localModelsDir || "").trim();
   const activeSttModelLabel =
     activeSttMode === "local"
@@ -150,18 +151,9 @@ export function ModelsTab(): ReactElement | null {
     activeTextMode === "local"
       ? selectedLocalLlmModelId(settings) || (settings.llmModel || "").trim()
       : (settings.llmModel || "").trim() || "API";
-  const modeOptions: Array<{
-    id: ModelMode;
-    label: string;
-  }> = [
-    {
-      id: "api",
-      label: "API",
-    },
-    {
-      id: "local",
-      label: t("models.mode.local"),
-    },
+  const modeOptions: Array<{ id: ModelMode; label: string }> = [
+    { id: "api", label: "API" },
+    { id: "local", label: t("models.mode.local") },
   ];
   const textModeOptions: Array<{
     id: ModelMode;
@@ -169,8 +161,27 @@ export function ModelsTab(): ReactElement | null {
     needsAttention?: boolean;
   }> = [
     { id: "api", label: "API", needsAttention: !apiTextModelConfigured },
-    { id: "local", label: t("models.mode.local"), needsAttention: !localTextModelSelected },
+    {
+      id: "local",
+      label: t("models.mode.local"),
+      needsAttention: !localTextModelSelected,
+    },
   ];
+  const selectedLocalIsLegacy = LEGACY_LOCAL_MODEL_OPTIONS.some(
+    (model) => model.model === localSttTargetModel || model.id === localSttTargetModel,
+  );
+  const selectedIsLegacyAdapter = LEGACY_API_ADAPTERS.some(
+    (adapter) => adapter.id === selectedApiAdapterId,
+  );
+  const providersOpen = allProvidersOpen ?? selectedIsLegacyAdapter;
+  const localCatalogOpen = allLocalOpen ?? selectedLocalIsLegacy;
+  const installedLocalModelBytes = Object.values(installedModelBytes).reduce(
+    (total, size) => total + size,
+    0,
+  );
+  const activeTranslationAdapter = REALTIME_TRANSLATION_ADAPTERS.find((adapter) =>
+    hasVerifiedRealtimeCapability(adapter, settings.translationAdapters[adapter.id]),
+  );
 
   const resetTestState = () => {
     setTestStatus("idle");
@@ -235,30 +246,127 @@ export function ModelsTab(): ReactElement | null {
   const getApiAdapterModelOption = (adapter: ApiAdapterOption, model: string) =>
     adapter.models.find((option) => option.id === model.trim());
 
-  const getPersistedAdapterStatus = (
+  /**
+   * The value the request actually uses. Groq/Mistral need their host even when
+   * the user leaves the field empty; OpenAI treats an empty host as its default.
+   */
+  const resolveApiAdapterEndpoint = (adapter: ApiAdapterOption, endpoint: string) =>
+    endpoint.trim() || adapter.defaultEndpoint;
+
+  const isAdapterVerified = (
     adapter: ApiAdapterOption,
     apiKey: string,
     model: string,
     endpoint: string,
   ) => {
     const savedAdapter = settings.apiAdapters?.[adapter.id];
-    const normalizedApiKey = apiKey.trim();
-    const normalizedModel = model.trim();
-    const normalizedEndpoint = endpoint.trim();
-
-    if (!savedAdapter?.connectionStatus || !normalizedApiKey || !normalizedModel) {
-      return null;
+    if (!savedAdapter?.connectionStatus || savedAdapter.connectionStatus !== "verified") {
+      return false;
+    }
+    if (!apiKey.trim() || !model.trim()) {
+      return false;
     }
 
-    if (
-      savedAdapter.lastTestedApiKey !== normalizedApiKey ||
-      savedAdapter.lastTestedModel !== normalizedModel ||
-      (savedAdapter.lastTestedEndpoint || "") !== normalizedEndpoint
-    ) {
-      return null;
+    return (
+      savedAdapter.lastTestedApiKey === apiKey.trim() &&
+      savedAdapter.lastTestedModel === model.trim() &&
+      (savedAdapter.lastTestedEndpoint || "") ===
+        resolveApiAdapterEndpoint(adapter, endpoint).trim()
+    );
+  };
+
+  const getAdapterStatus = (adapter: ApiAdapterOption): VisibleAdapterStatus => {
+    const values = getApiAdapterValues(adapter);
+    const verified = isAdapterVerified(adapter, values.apiKey, values.model, values.endpoint);
+    const isSelected = isApiAdapterSelected(adapter);
+    const state = apiAdapterTestStates[adapter.id];
+    const canLiveTest =
+      adapter.testable ||
+      Boolean(
+        STREAMING_STT_ADAPTERS.find((candidate) => candidate.id === adapter.id) &&
+          (getApiAdapterModelOption(adapter, values.model)?.supportsStreaming ??
+            !getApiAdapterModelOption(adapter, values.model)),
+      );
+
+    if (state?.status === "testing") {
+      return {
+        label: t("modelsExtra.api.action.testing"),
+        color: "var(--label)",
+        status: "testing",
+        isSelected,
+        message: null,
+        canLiveTest,
+      };
+    }
+    if (state?.status === "error") {
+      return {
+        label: t("modelsExtra.api.status.error"),
+        color: "var(--danger)",
+        status: "error",
+        isSelected,
+        message: state.message,
+        canLiveTest,
+      };
+    }
+    if (isSelected) {
+      return {
+        label: t("modelsExtra.api.status.selected"),
+        color: verified ? "var(--success)" : "var(--label)",
+        status: verified ? "success" : "idle",
+        isSelected,
+        message: null,
+        canLiveTest,
+      };
+    }
+    if (verified) {
+      return {
+        label: t("modelsExtra.api.status.ready"),
+        color: "var(--success)",
+        status: "success",
+        isSelected,
+        message: null,
+        canLiveTest,
+      };
+    }
+    if (state?.status === "info") {
+      return {
+        label: t("modelsExtra.api.status.saved"),
+        color: "var(--label-2)",
+        status: "info",
+        isSelected,
+        message: null,
+        canLiveTest,
+      };
+    }
+    if (!values.apiKey.trim()) {
+      return {
+        label: t("modelsExtra.api.status.needKey"),
+        color: "var(--label-2)",
+        status: "idle",
+        isSelected,
+        message: null,
+        canLiveTest,
+      };
+    }
+    if (!values.model.trim()) {
+      return {
+        label: t("modelsExtra.api.status.needModel"),
+        color: "var(--label-2)",
+        status: "idle",
+        isSelected,
+        message: null,
+        canLiveTest,
+      };
     }
 
-    return savedAdapter.connectionStatus;
+    return {
+      label: t("modelsExtra.api.status.notTested"),
+      color: "var(--label-2)",
+      status: "idle",
+      isSelected,
+      message: null,
+      canLiveTest,
+    };
   };
 
   const updateApiAdapterValues = (
@@ -293,201 +401,74 @@ export function ModelsTab(): ReactElement | null {
       [adapter.id]: { status: "idle", message: "" },
     }));
     setDirtyApiAdapters((prev) => ({ ...prev, [adapter.id]: true }));
-    if (adapter.id === "openai") {
-      setTestStatus("idle");
-      setTestMessage(null);
-    }
-  };
-
-  const getAdapterStatus = (
-    adapter: ApiAdapterOption,
-    apiKey: string,
-    model: string,
-    endpoint: string,
-  ) => {
-    const persistedStatus = getPersistedAdapterStatus(adapter, apiKey, model, endpoint);
-    const isSelected =
-      isApiAdapterSelected(adapter) && Boolean(persistedStatus) && !dirtyApiAdapters[adapter.id];
-
-    if (adapter.id === "openai") {
-      const adapterState = apiAdapterTestStates[adapter.id];
-      const effectiveStatus =
-        adapterState?.status === "testing" ||
-        adapterState?.status === "error" ||
-        adapterState?.status === "success"
-          ? adapterState.status
-          : testStatus === "idle" && persistedStatus
-            ? "success"
-            : (testStatus as AdapterTestStatus);
-      const label = isSelected
-        ? t("models.adapterStatus.selected")
-        : !apiKey.trim()
-          ? t("models.adapterStatus.needApiKey")
-          : effectiveStatus === "success"
-            ? t("models.adapterStatus.ready")
-            : effectiveStatus === "error"
-              ? t("models.adapterStatus.error")
-              : effectiveStatus === "testing"
-                ? t("models.adapterStatus.testing")
-                : t("models.adapterStatus.readyToTest");
-      const color =
-        isSelected || effectiveStatus === "success"
-          ? "var(--success-bright)"
-          : effectiveStatus === "error"
-            ? "var(--error-bright)"
-            : "var(--label-2)";
-
-      return {
-        label,
-        message: effectiveStatus === "error" ? adapterState?.message || testMessage : null,
-        status: isSelected ? ("success" as AdapterTestStatus) : effectiveStatus,
-        color,
-        isSelected,
-      };
-    }
-
-    const adapterState = apiAdapterTestStates[adapter.id];
-    const hasCredentials = Boolean(apiKey.trim()) && Boolean(model.trim());
-    const effectiveStatus: AdapterTestStatus =
-      adapterState?.status === "error"
-        ? "error"
-        : persistedStatus
-          ? "success"
-          : adapterState?.status || "idle";
-    const label = isSelected
-      ? t("models.adapterStatus.selected")
-      : effectiveStatus === "success"
-        ? t("models.adapterStatus.ready")
-        : !apiKey.trim()
-          ? t("models.adapterStatus.needApiKey")
-          : !model.trim()
-            ? t("models.adapterStatus.needModel")
-            : t("models.adapterStatus.readyToSelect");
-
-    return {
-      label,
-      message: effectiveStatus === "error" ? adapterState?.message : null,
-      status: effectiveStatus,
-      color:
-        isSelected || effectiveStatus === "success"
-          ? "var(--success-bright)"
-          : effectiveStatus === "error"
-            ? "var(--error-bright)"
-            : hasCredentials
-              ? "var(--label)"
-              : "var(--label-2)",
-      isSelected,
-    };
   };
 
   const handleApiAdapterTest = async (adapter: ApiAdapterOption) => {
     const values = getApiAdapterValues(adapter);
-    if (!values.apiKey.trim() || !values.model.trim()) {
+    const apiKey = values.apiKey.trim();
+    const model = values.model.trim();
+    if (!apiKey || !model) {
+      const message = t("models.test.needKeyAndModel");
       setApiAdapterTestStates((prev) => ({
         ...prev,
-        [adapter.id]: {
-          status: "error",
-          message: t("models.test.needKeyAndModel"),
-        },
+        [adapter.id]: { status: "error", message },
       }));
+      toast.error(t("modelsExtra.api.testFailed", { name: adapter.name }), {
+        description: message,
+      });
       return;
     }
+
     const testedRevision = apiAdapterEditRevisionsRef.current[adapter.id] || 0;
     const configurationChanged = () =>
       (apiAdapterEditRevisionsRef.current[adapter.id] || 0) !== testedRevision;
-
-    const modelOption = getApiAdapterModelOption(adapter, values.model);
+    const modelOption = getApiAdapterModelOption(adapter, model);
     const realtimeCatalogAdapter = STREAMING_STT_ADAPTERS.find(
       (candidate) => candidate.id === adapter.id,
     );
     const shouldTestRealtime = Boolean(
-      realtimeCatalogAdapter && (modelOption?.supportsStreaming || !modelOption),
+      realtimeCatalogAdapter && (modelOption?.supportsStreaming ?? true),
     );
+    const canLiveTest = shouldTestRealtime || adapter.testable;
+    const effectiveEndpoint = resolveApiAdapterEndpoint(adapter, values.endpoint);
     let streamingCapability: "supported" | "unsupported" | undefined;
     let streamingCapabilityFingerprint: string | undefined;
 
-    if (shouldTestRealtime && realtimeCatalogAdapter) {
+    if (canLiveTest) {
       setApiAdapterTestStates((prev) => ({
         ...prev,
         [adapter.id]: {
           status: "testing",
-          message: t("models.connection.testing"),
+          message: t("modelsExtra.api.action.testing"),
         },
       }));
 
       try {
-        const result = await invoke<{ success: boolean; message: string }>(
-          "test_realtime_connection",
-          {
-            req: {
-              provider: adapter.id,
-              apiKey: values.apiKey,
-              model: values.model,
-              endpoint: values.endpoint || realtimeCatalogAdapter.defaultEndpoint,
-              purpose: "stt",
-            },
-          },
-        );
-        if (configurationChanged()) {
-          setApiAdapterTestStates((prev) => ({
-            ...prev,
-            [adapter.id]: { status: "idle", message: "" },
-          }));
-          return;
-        }
-        setApiAdapterTestStates((prev) => ({
-          ...prev,
-          [adapter.id]: {
-            status: result.success ? "success" : "error",
-            message: result.success ? "" : result.message,
-          },
-        }));
-        if (!result.success) return;
-        streamingCapability = "supported";
-        streamingCapabilityFingerprint = realtimeConfigurationFingerprint({
-          provider: adapter.id,
-          apiKey: values.apiKey,
-          model: values.model,
-          endpoint: values.endpoint,
-          defaultEndpoint: realtimeCatalogAdapter.defaultEndpoint,
-        });
-      } catch (err) {
-        if (configurationChanged()) {
-          setApiAdapterTestStates((prev) => ({
-            ...prev,
-            [adapter.id]: { status: "idle", message: "" },
-          }));
-          return;
-        }
-        setApiAdapterTestStates((prev) => ({
-          ...prev,
-          [adapter.id]: {
-            status: "error",
-            message: err instanceof Error ? err.message : String(err),
-          },
-        }));
-        return;
-      }
-    } else if (adapter.testable) {
-      setApiAdapterTestStates((prev) => ({
-        ...prev,
-        [adapter.id]: { status: "testing", message: "" },
-      }));
-      try {
-        const result = await invoke<{ success: boolean; message: string }>("test_api_connection", {
-          req: {
-            api_key: values.apiKey,
-            whisper_api_key: null,
-            whisper_endpoint: values.endpoint || null,
-            local_models_dir: null,
-            whisper_model: values.model,
-            llm_api_key: null,
-            llm_endpoint: null,
-            llm_model: "none",
-            test_stt: true,
-            test_llm: false,
-          },
-        });
+        const result = shouldTestRealtime
+          ? await invoke<{ success: boolean; message: string }>("test_realtime_connection", {
+              req: {
+                provider: adapter.id,
+                apiKey: values.apiKey,
+                model: values.model,
+                endpoint: effectiveEndpoint,
+                purpose: "stt",
+              },
+            })
+          : await invoke<{ success: boolean; message: string }>("test_api_connection", {
+              req: {
+                api_key: values.apiKey,
+                whisper_api_key: null,
+                whisper_endpoint: effectiveEndpoint || null,
+                local_models_dir: null,
+                whisper_model: values.model,
+                llm_api_key: null,
+                llm_endpoint: null,
+                llm_model: "none",
+                test_stt: true,
+                test_llm: false,
+              },
+            });
+
         if (configurationChanged()) {
           setApiAdapterTestStates((prev) => ({
             ...prev,
@@ -496,6 +477,16 @@ export function ModelsTab(): ReactElement | null {
           return;
         }
         if (!result.success) throw new Error(result.message);
+        if (shouldTestRealtime && realtimeCatalogAdapter) {
+          streamingCapability = "supported";
+          streamingCapabilityFingerprint = realtimeConfigurationFingerprint({
+            provider: adapter.id,
+            apiKey: values.apiKey,
+            model: values.model,
+            endpoint: effectiveEndpoint,
+            defaultEndpoint: realtimeCatalogAdapter.defaultEndpoint,
+          });
+        }
       } catch (err) {
         if (configurationChanged()) {
           setApiAdapterTestStates((prev) => ({
@@ -504,23 +495,16 @@ export function ModelsTab(): ReactElement | null {
           }));
           return;
         }
+        const message = err instanceof Error ? err.message : String(err);
         setApiAdapterTestStates((prev) => ({
           ...prev,
-          [adapter.id]: {
-            status: "error",
-            message: err instanceof Error ? err.message : String(err),
-          },
+          [adapter.id]: { status: "error", message },
         }));
+        toast.error(t("modelsExtra.api.testFailed", { name: adapter.name }), {
+          description: message,
+        });
         return;
       }
-    } else {
-      setApiAdapterTestStates((prev) => ({
-        ...prev,
-        [adapter.id]: {
-          status: "success",
-          message: "",
-        },
-      }));
     }
 
     if (configurationChanged()) {
@@ -529,7 +513,7 @@ export function ModelsTab(): ReactElement | null {
     setApiAdapterTestStates((prev) => ({
       ...prev,
       [adapter.id]: {
-        status: "success",
+        status: canLiveTest ? "success" : "info",
         message: "",
       },
     }));
@@ -540,17 +524,22 @@ export function ModelsTab(): ReactElement | null {
         [adapter.id]: {
           apiKey: values.apiKey,
           model: values.model,
-          endpoint: values.endpoint,
-          connectionStatus: shouldTestRealtime || adapter.testable ? "verified" : "saved",
-          lastConnectedAt: new Date().toISOString(),
-          lastTestedApiKey: values.apiKey.trim(),
-          lastTestedModel: values.model.trim(),
-          lastTestedEndpoint: values.endpoint.trim(),
+          endpoint: effectiveEndpoint,
+          connectionStatus: canLiveTest ? "verified" : "saved",
+          lastConnectedAt: canLiveTest ? new Date().toISOString() : undefined,
+          lastTestedApiKey: canLiveTest ? values.apiKey.trim() : undefined,
+          lastTestedModel: canLiveTest ? values.model.trim() : undefined,
+          lastTestedEndpoint: canLiveTest ? effectiveEndpoint.trim() : undefined,
           streamingCapability,
           streamingCapabilityFingerprint,
         },
       },
     });
+    if (canLiveTest) {
+      toast.success(t("modelsExtra.api.testSaved", { name: adapter.name }));
+    } else {
+      toast.success(t("modelsExtra.toast.saved"));
+    }
   };
 
   const buildActiveApiAdapterSnapshot = (): Partial<AppSettings> => {
@@ -581,16 +570,17 @@ export function ModelsTab(): ReactElement | null {
     const values = getApiAdapterValues(adapter);
     const apiKey = values.apiKey.trim();
     const model = values.model.trim();
-    const endpoint = values.endpoint.trim();
+    const endpoint = resolveApiAdapterEndpoint(adapter, values.endpoint);
 
     if (!apiKey || !model) {
+      const message = t("models.test.needKeyAndModelBeforeSelect");
       setApiAdapterTestStates((prev) => ({
         ...prev,
-        [adapter.id]: {
-          status: "error",
-          message: t("models.test.needKeyAndModelBeforeSelect"),
-        },
+        [adapter.id]: { status: "error", message },
       }));
+      toast.error(t("modelsExtra.api.testFailed", { name: adapter.name }), {
+        description: message,
+      });
       return;
     }
 
@@ -619,6 +609,7 @@ export function ModelsTab(): ReactElement | null {
     });
     setSttModeView("api");
     resetInstallState();
+    toast.success(t("modelsExtra.api.selectToast", { name: adapter.name }));
   };
 
   // Only the recognition view changes here: the text (LLM) endpoint, model and
@@ -644,7 +635,7 @@ export function ModelsTab(): ReactElement | null {
   // Explicit "use this mode" commit for the API / Local segments. The recognition
   // and text model are independent, so committing one never rewrites the other.
   const handleSelectApiMode = () => {
-    const adapter = apiAdapterById(selectedApiAdapterId) || visibleApiAdapters[0];
+    const adapter = apiAdapterById(selectedApiAdapterId) || API_ADAPTERS[0];
     const values = getApiAdapterValues(adapter);
     update(
       apiModelModeSettingsPatch({
@@ -657,6 +648,7 @@ export function ModelsTab(): ReactElement | null {
     setSttModeView("api");
     resetTestState();
     resetInstallState();
+    toast.success(t("modelsExtra.toast.saved"));
   };
 
   /** Commit the API text-processing configuration (text fields only). */
@@ -668,20 +660,16 @@ export function ModelsTab(): ReactElement | null {
       }),
     );
     setTextModeView("api");
+    toast.success(t("modelsExtra.toast.saved"));
   };
 
   const handleSelectLocalMode = () => {
+    const allLocalOptions = [...LOCAL_MODEL_OPTIONS, ...LEGACY_LOCAL_MODEL_OPTIONS];
     const preferredModel =
-      visibleLocalModels.find(
-        (model) => model.purpose !== "diarization" && localInstalledModelSet.has(model.model),
-      ) ||
-      visibleLocalModels.find(
-        (model) =>
-          model.purpose !== "diarization" &&
-          settings.localModels?.[model.id]?.status === "downloaded",
-      ) ||
-      visibleLocalModels.find((model) => model.model === LOCAL_STT_PRESET_MODEL) ||
-      visibleLocalModels[0];
+      allLocalOptions.find((model) => localInstalledModelSet.has(model.model)) ||
+      allLocalOptions.find((model) => settings.localModels?.[model.id]?.status === "downloaded") ||
+      LOCAL_MODEL_OPTIONS.find((model) => model.model === LOCAL_STT_PRESET_MODEL) ||
+      LOCAL_MODEL_OPTIONS[0];
 
     update(
       localModelModeSettingsPatch(
@@ -695,54 +683,19 @@ export function ModelsTab(): ReactElement | null {
     setSttModeView("local");
     resetTestState();
     resetInstallState();
-  };
-
-  const renderModeCommitRow = (
-    mode: ModelMode,
-    activeMode: ModelMode,
-    activeLabel: string,
-    onSelect?: () => void,
-  ) => {
-    const isActive = activeMode === mode;
-    const modeLabel = mode === "api" ? "API" : t("models.mode.local");
-    return (
-      <div className="ui-model-card__notice ui-model-card__actions">
-        <div
-          className="ui-model-card__actions-leading ui-model-card__status-note"
-          style={{ color: isActive ? "var(--success-bright)" : "var(--label-2)" }}
-        >
-          {isActive && <IconCheck size={14} stroke={2.5} />}
-          <span>
-            {isActive
-              ? t("models.modeCommit.activeModel", { model: activeLabel })
-              : t("models.modeCommit.label", { mode: modeLabel })}
-          </span>
-        </div>
-        {!isActive &&
-          (onSelect ? (
-            <Button variant="primary" onClick={onSelect}>
-              {t("models.modeCommit.select")}
-            </Button>
-          ) : (
-            <div className="ui-model-card__hint">{t("models.modeCommit.selectLocalHint")}</div>
-          ))}
-      </div>
-    );
+    toast.success(t("modelsExtra.toast.saved"));
   };
 
   const updateLocalModelCache = (modelId: string, patch: Partial<LocalModelSettings>) => {
-    const current = settings.localModels?.[modelId] || {
-      status: "not_downloaded" as const,
-    };
-    update({
+    update((current) => ({
       localModels: {
-        ...(settings.localModels || {}),
+        ...current.localModels,
         [modelId]: {
-          ...current,
+          ...(current.localModels?.[modelId] ?? { status: "not_downloaded" }),
           ...patch,
         },
       },
-    });
+    }));
   };
 
   const handleSelectLocalTranslator = (component: LocalOtherComponent, selected: boolean) => {
@@ -752,6 +705,9 @@ export function ModelsTab(): ReactElement | null {
         selectionLocalTranslatorProvider: selected ? component.id : "",
       },
     });
+    if (selected) {
+      toast.success(t("modelsExtra.translation.selectedToast", { name: component.name }));
+    }
   };
 
   const getLocalModelStatus = (model: LocalModelOption) => {
@@ -769,9 +725,6 @@ export function ModelsTab(): ReactElement | null {
         label: isRuntimeSlotReady
           ? t("models.local.modelNotConnected")
           : t("models.local.engineNotConnected"),
-        connectionLabel: isRuntimeSlotReady
-          ? t("models.local.runtimeReadyModelOff", { runtime: runtimeName })
-          : t("models.local.runtimeSlotPrepared", { runtime: runtimeName }),
         status: "unsupported" as const,
         color: "var(--label-2)",
         message:
@@ -784,7 +737,6 @@ export function ModelsTab(): ReactElement | null {
     if (actionState?.status === "deleting") {
       return {
         label: t("models.local.deleting"),
-        connectionLabel: "",
         status: "deleting" as const,
         color: "var(--label)",
         message: actionState.message || cachedState?.message || null,
@@ -799,7 +751,6 @@ export function ModelsTab(): ReactElement | null {
     ) {
       return {
         label: t("models.local.downloading"),
-        connectionLabel: "",
         status: "installing" as const,
         color: "var(--label)",
         message: actionState?.message || cachedState?.message || null,
@@ -810,10 +761,9 @@ export function ModelsTab(): ReactElement | null {
 
     if (isSelected) {
       return {
-        label: t("models.local.selected"),
-        connectionLabel: "",
+        label: t("modelsExtra.local.active"),
         status: "selected" as const,
-        color: "var(--success-bright)",
+        color: "var(--success)",
         message: actionState?.message || cachedState?.message || null,
         isInstalled,
         isSelected,
@@ -822,10 +772,9 @@ export function ModelsTab(): ReactElement | null {
 
     if (isInstalled) {
       return {
-        label: t("models.local.ready"),
-        connectionLabel: "",
+        label: t("modelsExtra.local.downloaded"),
         status: "installed" as const,
-        color: "var(--success-bright)",
+        color: "var(--success)",
         message: actionState?.message || cachedState?.message || null,
         isInstalled,
         isSelected,
@@ -834,10 +783,9 @@ export function ModelsTab(): ReactElement | null {
 
     if (actionState?.status === "error" || cachedState?.status === "error") {
       return {
-        label: t("models.adapterStatus.error"),
-        connectionLabel: t("models.local.prepareFailed"),
+        label: t("modelsExtra.api.status.error"),
         status: "error" as const,
-        color: "var(--error-bright)",
+        color: "var(--danger)",
         message: actionState?.message || cachedState?.message || null,
         isInstalled,
         isSelected,
@@ -846,7 +794,6 @@ export function ModelsTab(): ReactElement | null {
 
     return {
       label: t("models.local.notDownloaded"),
-      connectionLabel: "",
       status: "idle" as const,
       color: "var(--label-2)",
       message: actionState?.message || cachedState?.message || null,
@@ -892,9 +839,11 @@ export function ModelsTab(): ReactElement | null {
 
     if (backendState?.status === "ready") {
       return {
-        label: t("models.localOther.status.ready"),
+        label: isSelected
+          ? t("modelsExtra.translation.selected")
+          : t("modelsExtra.translation.installed"),
         status: "installed" as const,
-        color: "var(--success-bright)",
+        color: isSelected ? "var(--success)" : "var(--label-2)",
         message: backendState.message || cachedState?.message || null,
         isInstalled: true,
         isSelected,
@@ -906,7 +855,7 @@ export function ModelsTab(): ReactElement | null {
       return {
         label: t("models.localOther.status.error"),
         status: "error" as const,
-        color: "var(--error-bright)",
+        color: "var(--danger)",
         message: actionState?.message || cachedState?.message || backendState?.message || null,
         isInstalled: false,
         isSelected: false,
@@ -915,7 +864,7 @@ export function ModelsTab(): ReactElement | null {
     }
 
     return {
-      label: t("models.localOther.status.notInstalled"),
+      label: t("modelsExtra.translation.notInstalled"),
       status: "idle" as const,
       color: "var(--label-2)",
       message: backendState?.message || null,
@@ -941,11 +890,17 @@ export function ModelsTab(): ReactElement | null {
   };
 
   const getLocalModelStorageLabel = (
-    model: Pick<LocalModelOption, "downloadBytes" | "runtimeReady">,
+    model: Pick<LocalModelOption, "downloadBytes" | "runtimeReady"> & {
+      model?: string;
+      installedBytes?: number;
+    },
   ) => {
     return (
-      formatLocalDownloadBytes(model.downloadBytes) ||
-      (model.runtimeReady ? t("models.size.unknown") : t("models.size.notConnected"))
+      formatLocalDownloadBytes(
+        model.installedBytes ??
+          (model.model ? installedModelBytes[model.model] : undefined) ??
+          model.downloadBytes,
+      ) || (model.runtimeReady ? t("models.size.unknown") : t("models.size.notConnected"))
     );
   };
 
@@ -985,87 +940,50 @@ export function ModelsTab(): ReactElement | null {
 
   const translateLanguageValue = (value: string) => {
     if (value === "English") return t("models.languageValue.english");
+    if (value === "1") return t("modelsExtra.language.one");
     if (value.includes("->") || value.includes("→")) return value;
     return t("models.languageValue.count", { value });
   };
 
-  const renderLocalModelStats = (
-    model: Pick<
-      LocalModelOption,
-      | "downloadBytes"
-      | "runtimeReady"
-      | "speed"
-      | "accuracy"
-      | "languageLabel"
-      | "supportsStreaming"
-    >,
-  ) => {
-    const speedValueLabel = translateSpeedValue(model.speed);
-    const accuracyValueLabel = translateAccuracyValue(model.accuracy);
-    const languageValueLabel = translateLanguageValue(model.languageLabel);
-    const stats: { key: string; title: string; Icon: Icon; value: string }[] = [
+  const localModelStats = (
+    model: Pick<LocalModelOption, "speed" | "accuracy" | "languageLabel" | "supportsStreaming">,
+  ): Array<{ label: string; title: string; Icon: Icon }> => {
+    const stats: Array<{ label: string; title: string; Icon: Icon }> = [
       {
-        key: "speed",
-        title: t("models.stat.speedTitle", { value: speedValueLabel }),
+        label: translateSpeedValue(model.speed),
+        title: t("models.stat.speedTitle", { value: translateSpeedValue(model.speed) }),
         Icon: IconGauge,
-        value: speedValueLabel,
       },
       {
-        key: "accuracy",
+        label: translateAccuracyValue(model.accuracy),
         title: t("models.stat.accuracyTitle", {
-          value: accuracyValueLabel,
+          value: translateAccuracyValue(model.accuracy),
         }),
         Icon: IconTargetArrow,
-        value: accuracyValueLabel,
+      },
+      {
+        label: translateLanguageValue(model.languageLabel),
+        title: t("models.stat.languagesTitle", {
+          value: translateLanguageValue(model.languageLabel),
+        }),
+        Icon: IconGlobe,
       },
     ];
-    const storageLabel = getLocalModelStorageLabel(model);
-
-    return (
-      <div className="ui-model-stats">
-        <div
-          role="img"
-          title={t("models.stat.downloadSizeTitle", { value: storageLabel })}
-          aria-label={t("models.stat.downloadSizeTitle", { value: storageLabel })}
-          className="ui-model-stat"
-        >
-          <IconDownload size={14} stroke={1.9} />
-          <span>{storageLabel}</span>
-        </div>
-
-        <div
-          role="img"
-          title={t("models.stat.languagesTitle", { value: languageValueLabel })}
-          aria-label={t("models.stat.languagesTitle", { value: languageValueLabel })}
-          className="ui-model-stat"
-        >
-          <IconGlobe size={14} stroke={1.9} />
-          <span>{languageValueLabel}</span>
-        </div>
-
-        {stats.map(({ key, title, Icon, value }) => (
-          <div key={key} role="img" title={title} aria-label={title} className="ui-model-stat">
-            <Icon size={14} stroke={1.9} />
-            <span>{value}</span>
-          </div>
-        ))}
-
-        {model.supportsStreaming && (
-          <div
-            role="img"
-            title={t("models.stat.streaming")}
-            aria-label={t("models.stat.streaming")}
-            className="ui-model-stat"
-          >
-            <IconBroadcast size={14} stroke={1.9} />
-            <span>{t("models.stat.streaming")}</span>
-          </div>
-        )}
-      </div>
-    );
+    if (model.supportsStreaming) {
+      stats.push({
+        label: t("models.stat.streaming"),
+        title: t("models.stat.streaming"),
+        Icon: IconBroadcast,
+      });
+    }
+    return stats;
   };
 
-  const handleSelectLocalModel = (model: LocalModelOption, endpointOverride?: string) => {
+  const handleSelectLocalModel = (
+    model: LocalModelOption,
+    endpointOverride?: string,
+    options: { silent?: boolean } = {},
+  ) => {
     update({
       ...buildActiveApiAdapterSnapshot(),
       provider: "custom",
@@ -1084,6 +1002,9 @@ export function ModelsTab(): ReactElement | null {
         lastCheckedAt: new Date().toISOString(),
         message: undefined,
       });
+    }
+    if (options.silent !== true) {
+      toast.success(t("modelsExtra.api.selectToast", { name: model.name }));
     }
   };
 
@@ -1140,15 +1061,23 @@ export function ModelsTab(): ReactElement | null {
       });
 
       if (result.success && model.purpose !== "diarization") {
-        handleSelectLocalModel(model, result.whisper_endpoint || undefined);
+        handleSelectLocalModel(model, result.whisper_endpoint || undefined, {
+          silent: true,
+        });
         await refreshLocalInstalledModels();
+        toast.success(t("modelsExtra.local.downloadedToast", { name: model.name }));
       } else if (result.success) {
         await refreshLocalInstalledModels();
+        toast.success(t("modelsExtra.local.downloadedToast", { name: model.name }));
+      } else {
+        toast.error(t("modelsExtra.local.downloadFailed"), {
+          description: result.message,
+        });
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message.includes("отменена")) {
-        // IconUser cancelled — reset to the not-downloaded state silently.
+        // The user cancelled — reset to the not-downloaded state silently.
         optimisticLocalInstalledModelsRef.current.delete(model.model);
         setLocalModelActionStates((prev) => {
           const next = { ...prev };
@@ -1172,6 +1101,7 @@ export function ModelsTab(): ReactElement | null {
         message,
         lastCheckedAt: new Date().toISOString(),
       });
+      toast.error(t("modelsExtra.local.downloadFailed"), { description: message });
     }
   };
 
@@ -1222,6 +1152,9 @@ export function ModelsTab(): ReactElement | null {
       if (result.success) {
         setLocalInstalledModels((prev) => prev.filter((id) => id !== model.model));
         await refreshLocalInstalledModels();
+        toast.success(t("modelsExtra.local.deletedToast", { name: model.name }));
+      } else {
+        toast.error(t("models.common.delete"), { description: result.message });
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1234,6 +1167,7 @@ export function ModelsTab(): ReactElement | null {
         message,
         lastCheckedAt: new Date().toISOString(),
       });
+      toast.error(t("models.common.delete"), { description: message });
     }
   };
 
@@ -1272,6 +1206,13 @@ export function ModelsTab(): ReactElement | null {
         lastCheckedAt: new Date().toISOString(),
       });
       await refreshLocalTranslators();
+      if (result.success) {
+        toast.success(t("modelsExtra.local.downloadedToast", { name: component.name }));
+      } else {
+        toast.error(t("modelsExtra.local.downloadFailed"), {
+          description: result.message,
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setLocalModelActionStates((prev) => ({
@@ -1284,6 +1225,7 @@ export function ModelsTab(): ReactElement | null {
         lastCheckedAt: new Date().toISOString(),
       });
       await refreshLocalTranslators();
+      toast.error(t("modelsExtra.local.downloadFailed"), { description: message });
     }
   };
 
@@ -1325,6 +1267,11 @@ export function ModelsTab(): ReactElement | null {
         handleSelectLocalTranslator(component, false);
       }
       await refreshLocalTranslators();
+      if (result.success) {
+        toast.success(t("modelsExtra.translation.deletedToast", { name: component.name }));
+      } else {
+        toast.error(t("models.common.delete"), { description: result.message });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setLocalModelActionStates((prev) => ({
@@ -1337,673 +1284,756 @@ export function ModelsTab(): ReactElement | null {
         lastCheckedAt: new Date().toISOString(),
       });
       await refreshLocalTranslators();
+      toast.error(t("models.common.delete"), { description: message });
     }
   };
 
-  return (
-    <div className="ui-tab">
-      {/* ── Recognition (STT) ── independently switchable ── */}
-      <div>
-        <div className="ui-page-header">
-          <div className="ui-page-header__title">{t("models.modeSection.title")}</div>
-          <div className="ui-page-header__desc">{t("models.modeSection.desc")}</div>
+  const renderModeStrip = ({
+    activeMode,
+    visibleMode,
+    activeLabel,
+    onUse,
+    useLabel,
+    hint,
+  }: {
+    activeMode: ModelMode;
+    visibleMode: ModelMode;
+    activeLabel: string;
+    onUse?: () => void;
+    useLabel: string;
+    hint?: string;
+  }): ReactElement => {
+    if (visibleMode === activeMode) {
+      return (
+        <div className="models-active">
+          <span className="models-active__dot" aria-hidden="true" />
+          <span>{t("modelsExtra.mode.active", { model: activeLabel })}</span>
         </div>
+      );
+    }
 
-        <SegmentedControl
-          value={visibleSttMode}
-          options={modeOptions.map(({ id, label }) => ({ value: id, label }))}
-          onChange={handleSttModeChange}
-          ariaLabel={t("models.modeSection.title")}
-        />
-        <div className="ui-model-card__hint">
-          {t("models.modeSection.active", { model: activeSttModelLabel })}
-        </div>
+    return (
+      <div className="models-viewing">
+        <span className="models-viewing__dot" aria-hidden="true" />
+        <span>{t("modelsExtra.mode.viewingActive", { model: activeLabel })}</span>
+        {onUse ? (
+          <Button className="models-viewing__action" onClick={onUse}>
+            {useLabel}
+          </Button>
+        ) : (
+          <span className="models-viewing__action models-field__hint">{hint}</span>
+        )}
       </div>
+    );
+  };
 
-      {isSttApiMode && (
-        <div className="ui-tab">
-          <SegmentedControl
-            value={apiRecognitionKind}
-            options={[
-              { value: "transcription", label: t("models.local.tabTranscription") },
-              { value: "translation", label: t("models.local.tabTranslation") },
-            ]}
-            onChange={setApiRecognitionKind}
-            ariaLabel={t("models.apiSection.title")}
-          />
+  const renderApiAdapterRow = (adapter: ApiAdapterOption, index: number): ReactElement => {
+    const isExpanded = expandedApiAdapter === adapter.id;
+    const values = getApiAdapterValues(adapter);
+    const status = getAdapterStatus(adapter);
+    const selectedModelOption = getApiAdapterModelOption(adapter, values.model);
+    const modelSelectValue = selectedModelOption?.id || CUSTOM_API_MODEL_VALUE;
+    const canSelect = Boolean(values.apiKey.trim()) && Boolean(values.model.trim());
+    const isTesting = status.status === "testing";
+    const savedModelRussian = selectedModelOption?.russian === true;
+    const badges: Array<{ label: string; highlight?: boolean; muted?: boolean; title?: string }> =
+      [];
+    if (adapter.recommended) {
+      badges.push({
+        label: t("modelsExtra.api.recommended"),
+        highlight: true,
+      });
+    }
+    if (savedModelRussian) {
+      badges.push({
+        label: t("modelsExtra.api.ru"),
+        muted: true,
+        title: t("modelsExtra.ru.ready"),
+      });
+    }
+    if (selectedModelOption?.supportsStreaming) {
+      badges.push({
+        label: t("modelsExtra.api.streaming"),
+        muted: true,
+      });
+    }
 
-          {renderModeCommitRow("api", activeSttMode, activeSttModelLabel, handleSelectApiMode)}
-
-          {apiRecognitionKind === "transcription" && (
-            <>
-              <div className="ui-page-header">
-                <div className="ui-page-header__title">{t("models.apiSection.title")}</div>
-                <div className="ui-page-header__desc">{t("models.apiSection.desc")}</div>
-              </div>
-              <div className="ui-tab">
-                {visibleApiAdapters.map((adapter) => {
-                  const isExpanded = expandedApiAdapter === adapter.id;
-                  const adapterValues = getApiAdapterValues(adapter);
-                  const adapterStatus = getAdapterStatus(
-                    adapter,
-                    adapterValues.apiKey,
-                    adapterValues.model,
-                    adapterValues.endpoint,
-                  );
-                  const selectedModelOption = getApiAdapterModelOption(
-                    adapter,
-                    adapterValues.model,
-                  );
-                  const realtimeCatalogAdapter = STREAMING_STT_ADAPTERS.find(
-                    (candidate) => candidate.id === adapter.id,
-                  );
-                  const streamingVerified = Boolean(
-                    !dirtyApiAdapters[adapter.id] &&
-                      realtimeCatalogAdapter &&
-                      hasVerifiedRealtimeCapability(
-                        realtimeCatalogAdapter,
-                        settings.apiAdapters?.[adapter.id],
-                      ),
-                  );
-                  const modelSelectValue = selectedModelOption?.id || CUSTOM_API_MODEL_VALUE;
-                  const isAdapterSelected = adapterStatus.isSelected;
-                  const isAdapterReady = adapterStatus.status === "success";
-                  const canSelectApiAdapter =
-                    Boolean(adapterValues.apiKey.trim()) && Boolean(adapterValues.model.trim());
-                  const isAdapterTestDisabled =
-                    adapterStatus.status === "testing" || !canSelectApiAdapter;
-
-                  return (
-                    <div
-                      key={adapter.id}
-                      className={["ui-model-card", isExpanded ? "ui-model-card--overlay" : ""]
-                        .filter(Boolean)
-                        .join(" ")}
-                    >
-                      <div className="ui-model-card__head">
-                        <div className="ui-model-card__main">
-                          <div className="ui-model-card__titlebar">
-                            <div className="ui-model-card__title">{adapter.name}</div>
-                            <Badge
-                              className="ui-model-card__state"
-                              style={{ color: adapterStatus.color }}
-                              title={adapterStatus.message || undefined}
-                            >
-                              {adapterStatus.label}
-                            </Badge>
-                          </div>
-                          <div className="ui-model-card__body">
-                            <div className="ui-model-card__desc">
-                              {t(API_ADAPTER_DESCRIPTION_KEYS[adapter.id])}{" "}
-                              {t("models.adapter.recommendedModel", {
-                                model: adapter.recommendedModel,
-                              })}
-                            </div>
-                            {adapter.legacy && (
-                              <div className="ui-model-card__hint">
-                                {t("models.adapter.legacyHint")}
-                              </div>
-                            )}
-                            {streamingVerified &&
-                              (selectedModelOption?.supportsStreaming || !selectedModelOption) && (
-                                <div className="ui-model-stats">
-                                  <div
-                                    role="img"
-                                    title={t("models.stat.streaming")}
-                                    aria-label={t("models.stat.streaming")}
-                                    className="ui-model-stat"
-                                  >
-                                    <IconBroadcast size={14} stroke={1.9} />
-                                    <span>{t("models.stat.streaming")}</span>
-                                  </div>
-                                </div>
-                              )}
-                          </div>
-                          <ModelCardDisclosureButton
-                            expanded={isExpanded}
-                            onToggle={() => setExpandedApiAdapter(isExpanded ? null : adapter.id)}
-                            label={t(isExpanded ? "mainTab.collapse" : "mainTab.expand")}
-                          />
-                        </div>
-                      </div>
-
-                      {isExpanded && (
-                        <div className="ui-model-card__detail">
-                          <div className="ui-model-card__field">
-                            <div className="ui-model-card__field-label">
-                              {t("models.field.apiKey")}
-                            </div>
-                            <SecureField
-                              value={adapterValues.apiKey}
-                              onChange={(e) =>
-                                updateApiAdapterValues(adapter, {
-                                  apiKey: e.target.value,
-                                })
-                              }
-                              placeholder="API key"
-                              spellCheck={false}
-                              className="ui-textfield--mono"
-                            />
-                          </div>
-
-                          <div className="ui-model-card__field">
-                            <div className="ui-model-card__field-label">
-                              {t("models.field.model")}
-                            </div>
-                            <div className="ui-model-card__field-control">
-                              <PopUpButton
-                                value={modelSelectValue}
-                                options={[
-                                  ...adapter.models.map((modelOption) => ({
-                                    value: modelOption.id,
-                                    label: `${modelOption.id}${modelOption.supportsStreaming ? ` · ${t("models.stat.streaming")}` : ""}`,
-                                  })),
-                                  {
-                                    value: CUSTOM_API_MODEL_VALUE,
-                                    label: t("models.field.customModel"),
-                                  },
-                                ]}
-                                onChange={(value) => {
-                                  updateApiAdapterValues(adapter, {
-                                    model: value === CUSTOM_API_MODEL_VALUE ? "" : value,
-                                  });
-                                }}
-                                ariaLabel={t("models.field.model")}
-                              />
-                              {modelSelectValue === CUSTOM_API_MODEL_VALUE && (
-                                <TextField
-                                  value={adapterValues.model}
-                                  onChange={(event) =>
-                                    updateApiAdapterValues(adapter, {
-                                      model: event.currentTarget.value,
-                                    })
-                                  }
-                                  placeholder={t("models.field.customModelPlaceholder")}
-                                  aria-label={t("models.field.customModelPlaceholder")}
-                                  spellCheck={false}
-                                  className="ui-textfield--mono"
-                                />
-                              )}
-                            </div>
-                            <div className="ui-model-card__hint">
-                              {t("models.field.recommended", {
-                                model: adapter.recommendedModel,
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="ui-model-card__field">
-                            <div className="ui-model-card__field-label">
-                              {t("models.field.host")}
-                            </div>
-                            <TextField
-                              type="url"
-                              value={adapterValues.endpoint}
-                              onChange={(e) =>
-                                updateApiAdapterValues(adapter, {
-                                  endpoint: e.target.value,
-                                })
-                              }
-                              placeholder={
-                                adapter.defaultEndpoint
-                                  ? t("models.field.hostDefaultPlaceholder", {
-                                      endpoint: adapter.defaultEndpoint,
-                                    })
-                                  : t("models.field.hostPlaceholder")
-                              }
-                              spellCheck={false}
-                              className="ui-textfield--mono"
-                            />
-                            {adapterValues.endpoint.trim() ? (
-                              <Button
-                                onClick={() =>
-                                  updateApiAdapterValues(adapter, {
-                                    endpoint: "",
-                                  })
-                                }
-                              >
-                                {t("models.common.reset")}
-                              </Button>
-                            ) : (
-                              <div className="ui-model-card__hint">
-                                {t("models.common.optional")}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="ui-model-card__actions">
-                            {isAdapterSelected ? (
-                              <Badge variant="success" className="ui-model-card__state">
-                                <IconCheck size={14} stroke={2.5} />
-                                {t("models.common.selected")}
-                              </Badge>
-                            ) : (
-                              <>
-                                {isAdapterReady && (
-                                  <Button
-                                    onClick={() => handleSelectApiAdapter(adapter)}
-                                    disabled={!canSelectApiAdapter}
-                                  >
-                                    <IconCheck size={14} stroke={2.5} />
-                                    {t("models.common.select")}
-                                  </Button>
-                                )}
-
-                                <Button
-                                  variant="primary"
-                                  onClick={() => void handleApiAdapterTest(adapter)}
-                                  disabled={isAdapterTestDisabled}
-                                >
-                                  {adapterStatus.status === "testing" ? (
-                                    <>
-                                      <Spinner size={14} />
-                                      {t("models.test.checking")}
-                                    </>
-                                  ) : (
-                                    <>
-                                      <IconBolt size={14} stroke={2.2} />
-                                      {adapter.testable
-                                        ? t("models.test.testAndSave")
-                                        : t("models.test.saveButton")}
-                                    </>
-                                  )}
-                                </Button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {apiRecognitionKind === "translation" && (
-            <RealtimeTranslationModels settings={settings} update={update} />
-          )}
+    return (
+      <ModelRow
+        key={adapter.id}
+        initials={adapter.initials}
+        logoHints={[adapter.id]}
+        name={adapter.name}
+        description={t(API_ADAPTER_DESCRIPTION_KEYS[adapter.id])}
+        badges={badges}
+        meta={values.model || undefined}
+        statusLabel={status.label}
+        statusColor={status.color}
+        statusTitle={status.message || undefined}
+        expanded={isExpanded}
+        onToggle={() => setExpandedApiAdapter(isExpanded ? null : adapter.id)}
+        disclosureLabel={t(isExpanded ? "mainTab.collapse" : "mainTab.expand")}
+        revealIndex={index}
+        sideActions={
+          canSelect && status.canLiveTest ? (
+            <Button
+              className="models-quick-icon"
+              aria-label={`${t("modelsExtra.api.action.test")}: ${adapter.name}`}
+              title={t("modelsExtra.api.action.test")}
+              disabled={isTesting}
+              onClick={() => void handleApiAdapterTest(adapter)}
+            >
+              {isTesting ? <Spinner size={14} /> : <IconBolt size={14} stroke={2.2} />}
+            </Button>
+          ) : null
+        }
+        notice={
+          status.message
+            ? { message: status.message, tone: "error" }
+            : adapter.legacy
+              ? { message: t("modelsExtra.api.legacyHint"), tone: "neutral" }
+              : adapter.realtimeOnly
+                ? { message: t("modelsExtra.api.realtimeOnly"), tone: "neutral" }
+                : undefined
+        }
+        actions={
+          <>
+            {status.isSelected ? (
+              <Badge variant="success">
+                <IconCheck size={14} stroke={2.5} />
+                {t("modelsExtra.api.status.selected")}
+              </Badge>
+            ) : (
+              <Button onClick={() => handleSelectApiAdapter(adapter)} disabled={!canSelect}>
+                <IconCheck size={14} stroke={2.5} />
+                {t("modelsExtra.api.action.use")}
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              onClick={() => void handleApiAdapterTest(adapter)}
+              disabled={isTesting || !canSelect}
+            >
+              {isTesting ? (
+                <>
+                  <Spinner size={14} />
+                  {t("modelsExtra.api.action.testing")}
+                </>
+              ) : (
+                <>
+                  <IconBolt size={14} stroke={2.2} />
+                  {status.canLiveTest
+                    ? t("modelsExtra.api.action.test")
+                    : t("models.test.saveButton")}
+                </>
+              )}
+            </Button>
+          </>
+        }
+      >
+        <div className="models-field">
+          <span className="models-field__label">{t("models.field.apiKey")}</span>
+          <div className="models-field__control">
+            <SecureField
+              value={values.apiKey}
+              onChange={(event) =>
+                updateApiAdapterValues(adapter, {
+                  apiKey: event.target.value,
+                })
+              }
+              placeholder="API key"
+              spellCheck={false}
+              className="ui-textfield--mono"
+            />
+          </div>
         </div>
-      )}
 
-      {isSttLocalMode && (
-        <div className="ui-tab">
-          <SegmentedControl
-            value={localRecognitionKind}
-            options={[
-              { value: "transcription", label: t("models.local.tabTranscription") },
-              { value: "translation", label: t("models.local.tabOther") },
-            ]}
-            onChange={setLocalRecognitionKind}
-            ariaLabel={t("models.local.sectionTitle")}
-          />
+        <div className="models-field">
+          <span className="models-field__label">{t("modelsExtra.text.model")}</span>
+          <div className="models-field__control">
+            <div className="models-field__stack">
+              <SelectMenu
+                value={modelSelectValue}
+                options={[
+                  ...adapter.models.map((modelOption) => ({
+                    value: modelOption.id,
+                    label: modelOption.id,
+                    description:
+                      [
+                        modelOption.russian ? t("modelsExtra.api.ru") : null,
+                        modelOption.supportsStreaming ? t("modelsExtra.api.streaming") : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || undefined,
+                  })),
+                  {
+                    value: CUSTOM_API_MODEL_VALUE,
+                    label: t("modelsExtra.api.customModel"),
+                  },
+                ]}
+                onChange={(value) => {
+                  updateApiAdapterValues(adapter, {
+                    model: value === CUSTOM_API_MODEL_VALUE ? "" : value,
+                  });
+                }}
+                ariaLabel={t("modelsExtra.text.model")}
+              />
+              {modelSelectValue === CUSTOM_API_MODEL_VALUE ? (
+                <TextField
+                  value={values.model}
+                  onChange={(event) =>
+                    updateApiAdapterValues(adapter, {
+                      model: event.currentTarget.value,
+                    })
+                  }
+                  placeholder={t("models.field.customModelPlaceholder")}
+                  aria-label={t("models.field.customModelPlaceholder")}
+                  spellCheck={false}
+                  className="ui-textfield--mono"
+                />
+              ) : null}
+            </div>
+            <span className="models-field__hint">
+              {t("modelsExtra.api.modelHint", { model: adapter.recommendedModel })}
+            </span>
+          </div>
+        </div>
 
-          {renderModeCommitRow("local", activeSttMode, activeSttModelLabel, handleSelectLocalMode)}
+        <div className="models-field">
+          <span className="models-field__label">{t("models.field.host")}</span>
+          <div className="models-field__control">
+            <TextField
+              type="url"
+              value={values.endpoint}
+              onChange={(event) =>
+                updateApiAdapterValues(adapter, {
+                  endpoint: event.target.value,
+                })
+              }
+              placeholder={
+                adapter.defaultEndpoint
+                  ? t("modelsExtra.api.defaultHost", { endpoint: adapter.defaultEndpoint })
+                  : t("models.field.hostPlaceholder")
+              }
+              spellCheck={false}
+              className="ui-textfield--mono"
+            />
+            {values.endpoint.trim() ? (
+              <Button
+                onClick={() =>
+                  updateApiAdapterValues(adapter, {
+                    endpoint: "",
+                  })
+                }
+              >
+                {t("models.common.reset")}
+              </Button>
+            ) : (
+              <span className="models-field__hint">{t("models.common.optional")}</span>
+            )}
+          </div>
+        </div>
+      </ModelRow>
+    );
+  };
 
-          {localRecognitionKind === "transcription" && (
+  const renderLocalModelRow = (model: LocalModelOption, index: number): ReactElement => {
+    const modelStatus = getLocalModelStatus(model);
+    const modelActionState = localModelActionStates[model.id];
+    const isRuntimeReady = modelStatus.status !== "unsupported" && model.runtimeReady === true;
+    const isDownloaded = modelStatus.isInstalled;
+    const isModelBusy = modelStatus.status === "installing" || modelStatus.status === "deleting";
+    const isInstallDisabled = isModelBusy || !isRuntimeReady;
+    const canSelect = isRuntimeReady && modelStatus.isInstalled;
+    const downloadProgress =
+      modelStatus.status === "installing" ? modelActionState?.progress : undefined;
+    const downloadedLabel = formatLocalDownloadBytes(modelActionState?.downloadedBytes, {
+      showZero: Boolean(modelActionState?.totalBytes),
+    });
+    const totalLabel = formatLocalDownloadBytes(modelActionState?.totalBytes);
+    const storageLabel = getLocalModelStorageLabel(model);
+    const isExpanded = expandedLocalModel === model.id || modelStatus.status === "installing";
+    const badges: Array<{ label: string; highlight?: boolean; muted?: boolean }> = [];
+    if (model.recommended) {
+      badges.push({ label: t("modelsExtra.local.recommended"), highlight: true });
+    }
+    if (model.russian) {
+      badges.push({ label: t("modelsExtra.local.ru"), muted: true });
+    }
+    if (model.supportsStreaming) {
+      badges.push({ label: t("modelsExtra.local.streaming"), muted: true });
+    }
+
+    return (
+      <ModelRow
+        key={model.id}
+        initials={model.initials}
+        logoHints={[model.engineLabel, model.model]}
+        name={model.name}
+        description={t(LOCAL_MODEL_DESCRIPTION_KEYS[model.id])}
+        badges={badges}
+        meta={`${storageLabel} · ${translateLanguageValue(model.languageLabel)}`}
+        statusLabel={modelStatus.label}
+        statusColor={modelStatus.color}
+        statusTitle={modelStatus.message || undefined}
+        expanded={isExpanded}
+        onToggle={() => setExpandedLocalModel(isExpanded ? null : model.id)}
+        disclosureLabel={t(isExpanded ? "mainTab.collapse" : "mainTab.expand")}
+        revealIndex={index}
+        sideActions={
+          isModelBusy ? (
+            modelStatus.status === "installing" ? (
+              <Button
+                className="models-quick-icon"
+                aria-label={t("models.common.cancel")}
+                title={t("models.common.cancel")}
+                onClick={() => void handleCancelLocalSttDownload(model)}
+              >
+                <IconX size={14} stroke={2.2} />
+              </Button>
+            ) : (
+              <span className="models-quick-spinner">
+                <Spinner size={14} />
+              </span>
+            )
+          ) : (
             <>
-              <div className="ui-page-header">
-                <div className="ui-page-header__title">{t("models.local.sectionTitle")}</div>
-                <div className="ui-page-header__desc">{t("models.local.sectionDesc")}</div>
-              </div>
-
-              <div className="ui-tab">
-                {visibleLocalModels.map((model) => {
-                  const isExpanded = expandedLocalModel === model.id;
-                  const modelStatus = getLocalModelStatus(model);
-                  const modelActionState = localModelActionStates[model.id];
-                  const isRuntimeReady =
-                    modelStatus.status !== "unsupported" && model.runtimeReady === true;
-                  const isDownloaded = modelStatus.isInstalled;
-                  const isModelBusy =
-                    modelStatus.status === "installing" || modelStatus.status === "deleting";
-                  const isInstallDisabled = isModelBusy || !isRuntimeReady;
-                  const canSelect =
-                    isRuntimeReady && modelStatus.isInstalled && model.purpose !== "diarization";
-                  const downloadProgress =
-                    modelStatus.status === "installing" ? modelActionState?.progress : undefined;
-                  const downloadedLabel = formatLocalDownloadBytes(
-                    modelActionState?.downloadedBytes,
-                    { showZero: Boolean(modelActionState?.totalBytes) },
-                  );
-                  const totalLabel = formatLocalDownloadBytes(modelActionState?.totalBytes);
-
-                  return (
-                    <LocalSttModelCard
-                      key={model.id}
-                      name={model.name}
-                      description={t(LOCAL_MODEL_DESCRIPTION_KEYS[model.id])}
-                      recommendedLabel={
-                        model.recommended ? t("models.local.recommendedBadge") : undefined
-                      }
-                      statusLabel={modelStatus.label}
-                      statusColor={modelStatus.color}
-                      expanded={isExpanded}
-                      onToggle={() => setExpandedLocalModel(isExpanded ? null : model.id)}
-                      disclosureLabel={t(isExpanded ? "mainTab.collapse" : "mainTab.expand")}
-                      stats={{
-                        storageLabel: getLocalModelStorageLabel(model),
-                        storageTitle: t("models.stat.downloadSizeTitle", {
-                          value: getLocalModelStorageLabel(model),
-                        }),
-                        languageLabel: translateLanguageValue(model.languageLabel),
-                        languageTitle: t("models.stat.languagesTitle", {
-                          value: translateLanguageValue(model.languageLabel),
-                        }),
-                        speedLabel: translateSpeedValue(model.speed),
-                        speedTitle: t("models.stat.speedTitle", {
-                          value: translateSpeedValue(model.speed),
-                        }),
-                        accuracyLabel: translateAccuracyValue(model.accuracy),
-                        accuracyTitle: t("models.stat.accuracyTitle", {
-                          value: translateAccuracyValue(model.accuracy),
-                        }),
-                        streamingLabel: model.supportsStreaming
-                          ? t("models.stat.streaming")
-                          : undefined,
-                      }}
-                      notice={
-                        model.legacy && modelStatus.status !== "error"
-                          ? {
-                              message: t("models.local.legacyHint"),
-                              tone: "neutral",
-                            }
-                          : modelStatus.message &&
-                              modelStatus.status !== "installing" &&
-                              modelStatus.status !== "installed" &&
-                              modelStatus.status !== "selected"
-                            ? {
-                                message: modelStatus.message,
-                                tone: modelStatus.status === "error" ? "error" : "neutral",
-                              }
-                            : undefined
-                      }
-                      progress={
-                        modelStatus.status === "installing"
-                          ? {
-                              message: modelActionState?.message || t("models.download.loading"),
-                              percent: downloadProgress,
-                              valueLabel: downloadedLabel || t("models.download.preparing"),
-                              downloadedLabel,
-                              totalLabel,
-                              totalTemplate: totalLabel
-                                ? t("models.download.of", {
-                                    total: totalLabel,
-                                  })
-                                : undefined,
-                            }
-                          : undefined
-                      }
-                      connectionLabel={modelStatus.connectionLabel || undefined}
-                      connectionColor={modelStatus.color}
-                      showConnectionCheck={
-                        modelStatus.status === "installed" || modelStatus.status === "selected"
-                      }
-                      actions={
-                        <>
-                          {canSelect && !modelStatus.isSelected && (
-                            <Button onClick={() => handleSelectLocalModel(model)}>
-                              <IconCheck size={14} stroke={2.5} />
-                              {t("models.common.select")}
-                            </Button>
-                          )}
-
-                          {!isModelBusy && (
-                            <Button
-                              variant={isDownloaded || isInstallDisabled ? "default" : "primary"}
-                              onClick={() => {
-                                if (isDownloaded) {
-                                  setPendingDeleteModel(model);
-                                  return;
-                                }
-
-                                void handleInstallLocalSttModel(model);
-                              }}
-                              disabled={isInstallDisabled}
-                            >
-                              {isDownloaded ? (
-                                <>
-                                  <IconTrash size={14} stroke={2.2} />
-                                  {t("models.common.delete")}
-                                </>
-                              ) : (
-                                <>
-                                  <IconDownload size={14} stroke={2.2} />
-                                  {isRuntimeReady
-                                    ? t("models.common.download")
-                                    : t("models.common.unavailable")}
-                                </>
-                              )}
-                            </Button>
-                          )}
-
-                          {modelStatus.status === "installing" && (
-                            <Button onClick={() => void handleCancelLocalSttDownload(model)}>
-                              <IconX size={14} stroke={2.2} />
-                              {t("models.common.cancel")}
-                            </Button>
-                          )}
-                        </>
-                      }
-                    />
-                  );
-                })}
-              </div>
-              {pendingDeleteModel && (
-                // biome-ignore lint/a11y/useKeyWithClickEvents: modal scrim closes on click; keyboard users have the Escape handler and the dialog controls.
-                <div
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="delete-local-model-title"
-                  className="ui-modal-scrim"
-                  onClick={() => setPendingDeleteModel(null)}
+              {canSelect && !modelStatus.isSelected ? (
+                <Button
+                  className="models-quick-icon"
+                  aria-label={`${t("modelsExtra.local.select")}: ${model.name}`}
+                  title={t("modelsExtra.local.select")}
+                  onClick={() => handleSelectLocalModel(model)}
                 >
-                  {/* biome-ignore lint/a11y/useKeyWithClickEvents: the click handler only stops propagation so clicks inside the dialog do not close it. */}
-                  {/* biome-ignore lint/a11y/noStaticElementInteractions: the click handler only stops propagation so clicks inside the dialog do not close it. */}
-                  <div
-                    className="ui-modal"
-                    style={{ width: "min(420px, 100%)", background: "var(--window-bg)" }}
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <div id="delete-local-model-title" className="ui-modal__title">
-                      {t("models.deleteDialog.title")}
-                    </div>
-                    <div className="ui-modal__body">
-                      {t("models.deleteDialog.body", {
-                        name: pendingDeleteModel.name,
-                      })}
-                    </div>
-                    <div className="ui-modal__actions">
-                      <Button onClick={() => setPendingDeleteModel(null)}>
-                        {t("models.common.cancel")}
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        onClick={() => void handleDeleteLocalSttModel(pendingDeleteModel)}
-                      >
-                        {t("models.common.delete")}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
+                  <IconCheck size={14} stroke={2.5} />
+                </Button>
+              ) : null}
+              {isDownloaded ? (
+                <Button
+                  className="models-quick-icon"
+                  aria-label={`${t("modelsExtra.local.delete")}: ${model.name}`}
+                  title={t("modelsExtra.local.delete")}
+                  onClick={() => setPendingDeleteModel(model)}
+                >
+                  <IconTrash size={14} stroke={2.2} />
+                </Button>
+              ) : (
+                <Button
+                  className="models-quick-icon"
+                  aria-label={`${t("modelsExtra.local.download")}: ${model.name}`}
+                  title={
+                    isRuntimeReady
+                      ? t("modelsExtra.local.download")
+                      : t("modelsExtra.local.unavailable")
+                  }
+                  disabled={isInstallDisabled}
+                  onClick={() => void handleInstallLocalSttModel(model)}
+                >
+                  <IconDownload size={14} stroke={2.2} />
+                </Button>
               )}
             </>
-          )}
+          )
+        }
+        notice={
+          model.legacy &&
+          (modelStatus.isInstalled || settings.localModels?.[model.id]?.status === "downloaded") &&
+          modelStatus.status !== "error"
+            ? { message: t("models.local.legacyHint"), tone: "neutral" }
+            : modelStatus.message &&
+                modelStatus.status !== "installing" &&
+                modelStatus.status !== "installed" &&
+                modelStatus.status !== "selected"
+              ? {
+                  message: modelStatus.message,
+                  tone: modelStatus.status === "error" ? "error" : "neutral",
+                }
+              : undefined
+        }
+        progress={
+          modelStatus.status === "installing"
+            ? {
+                message: modelActionState?.message || t("models.download.loading"),
+                percent: downloadProgress,
+                valueLabel: downloadedLabel || t("models.download.preparing"),
+                downloadedLabel,
+                totalLabel,
+                totalTemplate: totalLabel
+                  ? t("models.download.of", { total: totalLabel })
+                  : undefined,
+              }
+            : undefined
+        }
+        stats={localModelStats(model)}
+        actions={
+          <>
+            {modelStatus.isSelected ? (
+              <ModelRowStatusNote checked color="var(--success)">
+                {t("models.connection.usedForRecognition")}
+              </ModelRowStatusNote>
+            ) : null}
+            {canSelect && !modelStatus.isSelected ? (
+              <Button onClick={() => handleSelectLocalModel(model)}>
+                <IconCheck size={14} stroke={2.5} />
+                {t("modelsExtra.local.select")}
+              </Button>
+            ) : null}
+            {!isModelBusy ? (
+              <Button
+                variant={isDownloaded || isInstallDisabled ? "default" : "primary"}
+                onClick={() => {
+                  if (isDownloaded) {
+                    setPendingDeleteModel(model);
+                    return;
+                  }
 
-          {localRecognitionKind === "translation" && (
-            <div className="ui-tab">
-              <div className="ui-page-header">
-                <div className="ui-page-header__title">{t("models.localOther.sectionTitle")}</div>
-                <div className="ui-page-header__desc">{t("models.localOther.sectionDesc")}</div>
-              </div>
+                  void handleInstallLocalSttModel(model);
+                }}
+                disabled={isInstallDisabled}
+              >
+                {isDownloaded ? (
+                  <>
+                    <IconTrash size={14} stroke={2.2} />
+                    {t("modelsExtra.local.delete")}
+                  </>
+                ) : (
+                  <>
+                    <IconDownload size={14} stroke={2.2} />
+                    {isRuntimeReady
+                      ? t("modelsExtra.local.download")
+                      : t("models.common.unavailable")}
+                  </>
+                )}
+              </Button>
+            ) : null}
+          </>
+        }
+      />
+    );
+  };
 
-              <div className="ui-tab">
-                {LOCAL_OTHER_COMPONENTS.map((component) => {
-                  const componentStatus = getLocalOtherStatus(component);
-                  const isBusy =
-                    componentStatus.status === "installing" ||
-                    componentStatus.status === "deleting";
-                  const isExpanded = expandedLocalOtherComponent === component.id || isBusy;
+  const renderLocalTranslatorRow = (
+    component: LocalOtherComponent,
+    index: number,
+  ): ReactElement => {
+    const componentStatus = getLocalOtherStatus(component);
+    const actionState = localModelActionStates[component.id];
+    const isBusy = componentStatus.status === "installing" || componentStatus.status === "deleting";
+    const isExpanded = expandedLocalOtherComponent === component.id || isBusy;
 
-                  return (
-                    <div key={component.id} className="ui-model-card">
-                      <div className="ui-model-card__head">
-                        <div className="ui-model-card__main">
-                          <div className="ui-model-card__titlebar">
-                            <div className="ui-model-card__title">{component.name}</div>
-                            <Badge
-                              className="ui-model-card__state"
-                              style={{ color: componentStatus.color }}
-                            >
-                              {componentStatus.label}
-                            </Badge>
-                          </div>
-                          <div className="ui-model-card__body">
-                            <div className="ui-model-card__desc">{t(component.descriptionKey)}</div>
-                            {renderLocalModelStats(component)}
-                          </div>
-                          <ModelCardDisclosureButton
-                            expanded={isExpanded}
-                            onToggle={() =>
-                              setExpandedLocalOtherComponent(isExpanded ? null : component.id)
-                            }
-                            label={t(isExpanded ? "mainTab.collapse" : "mainTab.expand")}
-                          />
-                        </div>
-                      </div>
+    return (
+      <ModelRow
+        key={component.id}
+        initials={component.initials}
+        logoHints={[component.id]}
+        name={component.name}
+        description={t(component.descriptionKey)}
+        meta={`${component.size} · ${component.languageLabel}`}
+        statusLabel={componentStatus.label}
+        statusColor={componentStatus.color}
+        statusTitle={componentStatus.message || undefined}
+        expanded={isExpanded}
+        onToggle={() => setExpandedLocalOtherComponent(isExpanded ? null : component.id)}
+        disclosureLabel={t(isExpanded ? "mainTab.collapse" : "mainTab.expand")}
+        revealIndex={index}
+        progress={
+          componentStatus.status === "installing"
+            ? {
+                message: actionState?.message || t("models.install.preparingRuntime"),
+                percent: actionState?.progress,
+                valueLabel: t("models.download.preparing"),
+              }
+            : undefined
+        }
+        stats={localModelStats(component)}
+        actions={
+          <>
+            {componentStatus.message && componentStatus.status !== "installed" ? (
+              <span className="models-actions__leading models-field__hint">
+                {componentStatus.message}
+              </span>
+            ) : null}
+            {!isBusy && componentStatus.isInstalled ? (
+              <Button
+                onClick={() => handleSelectLocalTranslator(component, !componentStatus.isSelected)}
+              >
+                {componentStatus.isSelected ? (
+                  <>
+                    <IconX size={14} stroke={2.2} />
+                    {t("models.localOther.cancelSelection")}
+                  </>
+                ) : (
+                  <>
+                    <IconCheck size={14} stroke={2.5} />
+                    {t("models.localOther.select")}
+                  </>
+                )}
+              </Button>
+            ) : null}
+            {!isBusy && (!componentStatus.isInstalled || componentStatus.canDelete) ? (
+              <Button
+                variant={componentStatus.isInstalled ? "destructive" : "primary"}
+                onClick={() => {
+                  if (componentStatus.isInstalled) {
+                    void handleDeleteLocalTranslator(component);
+                    return;
+                  }
 
-                      {isExpanded && (
-                        <div className="ui-model-card__detail">
-                          {componentStatus.message && componentStatus.status !== "installed" && (
-                            <div
-                              className={[
-                                "ui-model-card__notice",
-                                componentStatus.status === "error"
-                                  ? "ui-model-card__notice--error"
-                                  : "",
-                              ]
-                                .filter(Boolean)
-                                .join(" ")}
-                            >
-                              {componentStatus.message}
-                            </div>
-                          )}
+                  void handleInstallLocalTranslator(component);
+                }}
+              >
+                {componentStatus.isInstalled ? (
+                  <>
+                    <IconTrash size={14} stroke={2.2} />
+                    {t("modelsExtra.translation.delete")}
+                  </>
+                ) : (
+                  <>
+                    <IconDownload size={14} stroke={2.2} />
+                    {t("modelsExtra.translation.download")}
+                  </>
+                )}
+              </Button>
+            ) : null}
+          </>
+        }
+      />
+    );
+  };
 
-                          <div className="ui-model-card__actions">
-                            {componentStatus.status === "installed" && (
-                              <div
-                                className="ui-model-card__actions-leading ui-model-card__status-note"
-                                style={{ color: componentStatus.color }}
-                              >
-                                <IconCheck size={14} stroke={2.5} />
-                                {componentStatus.isSelected
-                                  ? t("models.localOther.selected")
-                                  : t("models.localOther.installedNotSelected")}
-                              </div>
-                            )}
+  return (
+    <div className="ui-tab models-page">
+      <header className="models-page__header">
+        <h1 className="models-page__title">{t("modelsExtra.page.title")}</h1>
+        <p className="models-page__desc">{t("modelsExtra.page.desc")}</p>
+      </header>
 
-                            {!isBusy && componentStatus.isInstalled && (
-                              <Button
-                                onClick={() =>
-                                  handleSelectLocalTranslator(
-                                    component,
-                                    !componentStatus.isSelected,
-                                  )
-                                }
-                              >
-                                {componentStatus.isSelected ? (
-                                  <>
-                                    <IconX size={14} stroke={2.2} />
-                                    {t("models.localOther.cancelSelection")}
-                                  </>
-                                ) : (
-                                  <>
-                                    <IconCheck size={14} stroke={2.5} />
-                                    {t("models.localOther.select")}
-                                  </>
-                                )}
-                              </Button>
-                            )}
+      {/* ── 1. Recognition (STT) ─────────────────────────── */}
+      <section className="models-section" aria-labelledby="models-recognition-title">
+        <div className="models-section__head">
+          <div className="models-section__title-block">
+            <h2 id="models-recognition-title" className="models-section__title">
+              {t("modelsExtra.section.recognition.title")}
+            </h2>
+            <p className="models-section__desc">{t("modelsExtra.section.recognition.desc")}</p>
+          </div>
+          <div className="models-section__control">
+            <SegmentedControl
+              value={visibleSttMode}
+              options={modeOptions.map(({ id, label }) => ({ value: id, label }))}
+              onChange={handleSttModeChange}
+              ariaLabel={t("modelsExtra.section.recognition.title")}
+            />
+          </div>
+        </div>
 
-                            {!isBusy &&
-                              (!componentStatus.isInstalled || componentStatus.canDelete) && (
-                                <Button
-                                  variant={componentStatus.isInstalled ? "destructive" : "primary"}
-                                  onClick={() => {
-                                    if (componentStatus.isInstalled) {
-                                      void handleDeleteLocalTranslator(component);
-                                      return;
-                                    }
+        {renderModeStrip({
+          activeMode: activeSttMode,
+          visibleMode: visibleSttMode,
+          activeLabel: activeSttModelLabel,
+          onUse: isSttApiMode ? handleSelectApiMode : handleSelectLocalMode,
+          useLabel: isSttApiMode ? t("modelsExtra.mode.useApi") : t("modelsExtra.mode.useLocal"),
+        })}
 
-                                    void handleInstallLocalTranslator(component);
-                                  }}
-                                >
-                                  {componentStatus.isInstalled ? (
-                                    <>
-                                      <IconTrash size={14} stroke={2.2} />
-                                      {t("models.common.delete")}
-                                    </>
-                                  ) : (
-                                    <>
-                                      <IconDownload size={14} stroke={2.2} />
-                                      {t("models.common.download")}
-                                    </>
-                                  )}
-                                </Button>
-                              )}
-                          </div>
-                        </div>
+        {isSttApiMode ? (
+          <>
+            <div className="models-rows">
+              {API_ADAPTERS.map((adapter, index) => renderApiAdapterRow(adapter, index))}
+            </div>
+            <Collapsible.Root
+              open={providersOpen}
+              onOpenChange={(open) => setAllProvidersOpen(open)}
+            >
+              <div className="models-group">
+                <Collapsible.Trigger className="models-group__trigger">
+                  <span className="models-group__title">{t("modelsExtra.api.all")}</span>
+                  <span className="models-group__meta">
+                    {t("modelsExtra.api.allCount", { count: LEGACY_API_ADAPTERS.length })}
+                  </span>
+                  <span className="models-group__spacer" />
+                  <ModelCardDisclosureButton expanded={providersOpen} />
+                </Collapsible.Trigger>
+                <Collapsible.Content>
+                  <div className="models-group__body">
+                    <div className="models-rows models-rows--nested">
+                      {LEGACY_API_ADAPTERS.map((adapter, index) =>
+                        renderApiAdapterRow(adapter, index),
                       )}
                     </div>
-                  );
-                })}
+                  </div>
+                </Collapsible.Content>
+              </div>
+            </Collapsible.Root>
+          </>
+        ) : (
+          <>
+            <div className="models-rows">
+              {LOCAL_MODEL_OPTIONS.map((model, index) => renderLocalModelRow(model, index))}
+            </div>
+            <Collapsible.Root
+              open={localCatalogOpen}
+              onOpenChange={(open) => setAllLocalOpen(open)}
+            >
+              <div className="models-group">
+                <Collapsible.Trigger className="models-group__trigger">
+                  <span className="models-group__title">{t("modelsExtra.local.all")}</span>
+                  <span className="models-group__meta">
+                    {t("modelsExtra.local.allCount", {
+                      count: LEGACY_LOCAL_MODEL_OPTIONS.length,
+                    })}
+                  </span>
+                  {installedLocalModelBytes > 0 ? (
+                    <span className="models-group__meta">
+                      ·{" "}
+                      {t("modelsExtra.local.installedSummary", {
+                        count: Object.keys(installedModelBytes).length,
+                        size: formatLocalDownloadBytes(installedLocalModelBytes),
+                      })}
+                    </span>
+                  ) : null}
+                  <span className="models-group__spacer" />
+                  <ModelCardDisclosureButton expanded={localCatalogOpen} />
+                </Collapsible.Trigger>
+                <Collapsible.Content>
+                  <div className="models-group__body">
+                    <div className="models-rows models-rows--nested">
+                      {LEGACY_LOCAL_MODEL_OPTIONS.map((model, index) =>
+                        renderLocalModelRow(model, index),
+                      )}
+                    </div>
+                  </div>
+                </Collapsible.Content>
+              </div>
+            </Collapsible.Root>
+          </>
+        )}
+      </section>
+
+      {/* ── 2. Text processing (LLM) ─────────────────────── */}
+      <section className="models-section" aria-labelledby="models-text-title">
+        <div className="models-section__head">
+          <div className="models-section__title-block">
+            <h2 id="models-text-title" className="models-section__title">
+              {t("modelsExtra.section.text.title")}
+            </h2>
+            <p className="models-section__desc">{t("modelsExtra.section.text.desc")}</p>
+          </div>
+          <div className="models-section__control">
+            <SegmentedControl
+              value={visibleTextMode}
+              options={textModeOptions.map(({ id, label, needsAttention }) => ({
+                value: id,
+                label,
+                needsAttention,
+              }))}
+              onChange={handleTextModeChange}
+              ariaLabel={t("modelsExtra.section.text.title")}
+            />
+          </div>
+        </div>
+
+        {renderModeStrip({
+          activeMode: activeTextMode,
+          visibleMode: visibleTextMode,
+          activeLabel: activeTextModelLabel,
+          onUse: visibleTextMode === "api" ? handleSelectTextApiMode : undefined,
+          useLabel: t("modelsExtra.mode.useApi"),
+          hint: t("models.modeCommit.selectLocalHint"),
+        })}
+
+        {isTextApiMode ? (
+          <TextModelCard settings={settings} update={update} />
+        ) : (
+          <Suspense fallback={<div className="models-empty">{t("models.download.loading")}</div>}>
+            <LocalLlmModels settings={settings} update={update} />
+          </Suspense>
+        )}
+      </section>
+
+      {/* ── 3. Translation (collapsible, not a top-level tab) ── */}
+      <Collapsible.Root open={translationOpen} onOpenChange={setTranslationOpen}>
+        <section className="models-section" aria-labelledby="models-translation-title">
+          <Collapsible.Trigger className="models-section__head models-section__trigger">
+            <span className="models-section__title-block">
+              <span id="models-translation-title" className="models-section__title">
+                {t("modelsExtra.section.translation.title")}
+              </span>
+              <span className="models-section__desc">
+                {t("modelsExtra.section.translation.desc")}
+              </span>
+            </span>
+            <span className="models-section__control models-translation__meta">
+              <Badge variant={activeTranslationAdapter ? "success" : "neutral"}>
+                {activeTranslationAdapter
+                  ? t("modelsExtra.section.translation.badgeOn")
+                  : t("modelsExtra.section.translation.badgeOff")}
+              </Badge>
+              {activeTranslationAdapter ? (
+                <span className="models-group__meta">{activeTranslationAdapter.name}</span>
+              ) : null}
+              <ModelCardDisclosureButton expanded={translationOpen} />
+            </span>
+          </Collapsible.Trigger>
+          <Collapsible.Content>
+            <RealtimeTranslationModels settings={settings} update={update} />
+            <div className="models-subsection">
+              <div className="models-subsection__head">
+                <div className="models-subsection__title-block">
+                  <div className="models-subsection__title">
+                    {t("modelsExtra.translation.localModels")}
+                  </div>
+                  <div className="models-subsection__desc">
+                    {t("modelsExtra.translation.localModelsDesc")}
+                  </div>
+                </div>
+              </div>
+              <div className="models-rows">
+                {LOCAL_OTHER_COMPONENTS.map((component, index) =>
+                  renderLocalTranslatorRow(component, index),
+                )}
               </div>
             </div>
-          )}
-        </div>
-      )}
+          </Collapsible.Content>
+        </section>
+      </Collapsible.Root>
 
-      {/* ── Text processing (LLM) ── switched independently of recognition ── */}
-      <div>
-        <div className="ui-page-header">
-          <div className="ui-page-header__title">{t("models.textSection.title")}</div>
-          <div className="ui-page-header__desc">{t("models.textSection.desc")}</div>
-        </div>
-
-        <SegmentedControl
-          value={visibleTextMode}
-          options={textModeOptions.map(({ id, label, needsAttention }) => ({
-            value: id,
-            label,
-            needsAttention,
-          }))}
-          onChange={handleTextModeChange}
-          ariaLabel={t("models.textSection.title")}
-        />
-        <div className="ui-model-card__hint">
-          {t("models.modeSection.active", { model: activeTextModelLabel })}
-        </div>
-      </div>
-
-      {renderModeCommitRow(
-        visibleTextMode,
-        activeTextMode,
-        activeTextModelLabel,
-        visibleTextMode === "api" ? handleSelectTextApiMode : undefined,
-      )}
-
-      {isTextApiMode && <TextModelCard settings={settings} update={update} />}
-
-      {!isTextApiMode && (
-        <Suspense
-          fallback={
-            <div className="ui-model-card__notice ui-form-feedback">
-              {t("models.download.loading")}
-            </div>
-          }
+      {pendingDeleteModel && (
+        // biome-ignore lint/a11y/useKeyWithClickEvents: modal scrim closes on click; keyboard users have the Escape handler and the dialog controls.
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-local-model-title"
+          className="ui-modal-scrim"
+          onClick={() => setPendingDeleteModel(null)}
         >
-          <LocalLlmModels settings={settings} update={update} />
-        </Suspense>
+          {/* biome-ignore lint/a11y/useKeyWithClickEvents: the click handler only stops propagation so clicks inside the dialog do not close it. */}
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: the click handler only stops propagation so clicks inside the dialog do not close it. */}
+          <div
+            className="ui-modal"
+            style={{ width: "min(420px, 100%)", background: "var(--window-bg)" }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div id="delete-local-model-title" className="ui-modal__title">
+              {t("models.deleteDialog.title")}
+            </div>
+            <div className="ui-modal__body">
+              {t("models.deleteDialog.body", {
+                name: pendingDeleteModel.name,
+              })}
+            </div>
+            <div className="ui-modal__actions">
+              <Button onClick={() => setPendingDeleteModel(null)}>
+                {t("models.common.cancel")}
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => void handleDeleteLocalSttModel(pendingDeleteModel)}
+              >
+                {t("models.common.delete")}
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

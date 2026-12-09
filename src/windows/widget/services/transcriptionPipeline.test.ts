@@ -407,3 +407,24 @@ describe("personal vocabulary in the dictation pipeline", () => {
     ]);
   });
 });
+
+test("compact batch dictation opens a copyable result when paste fails", async () => {
+  const { pasteWithDictationOverlay } = await import("./transcriptionPipeline");
+  const events: { status: string; text: string; message?: string }[] = [];
+  const failed = await pasteWithDictationOverlay(
+    "Готовый текст",
+    { requestId: "compact-failure", trigger: "pipeline", globalEnabled: false, override: null },
+    false,
+    null,
+    async () => {
+      throw new Error("Accessibility permission");
+    },
+    async (payload) => {
+      events.push(payload);
+    },
+  );
+  expect(failed).toBe(true);
+  const finalEvent = events[events.length - 1];
+  expect(finalEvent).toMatchObject({ status: "error", text: "Готовый текст" });
+  expect(finalEvent?.message).toContain("Accessibility permission");
+});

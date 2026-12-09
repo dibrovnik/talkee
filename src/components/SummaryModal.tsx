@@ -24,6 +24,7 @@ import { formatDurationMs, formatErrorMessage } from "../lib/utils";
 import { Button } from "../ui/Button";
 import { PopUpButton } from "../ui/PopUpButton";
 import { ProgressBar } from "../ui/ProgressBar";
+import { MarkdownText } from "./MarkdownText";
 import { type RowActionItem, RowActionsMenu } from "./RowActionsMenu";
 import { SlideOverModal } from "./SlideOverModal";
 
@@ -327,7 +328,7 @@ export function SummaryModal({
                               </>
                             ) : (
                               <div className="ui-expandable-text">
-                                <span style={{ whiteSpace: "pre-wrap" }}>{visible}</span>
+                                <MarkdownText text={visible} />
                                 {tooLong && (
                                   <button
                                     type="button"

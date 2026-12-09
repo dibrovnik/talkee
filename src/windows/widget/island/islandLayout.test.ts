@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   computeIslandLayout,
+  ISLAND_WINDOW_NOTICE_RESERVE,
+  ISLAND_WINDOW_SIDE_MARGIN,
   type IslandVisualState,
   islandTransition,
   noticeExpansion,
@@ -74,4 +76,26 @@ test("reduced motion fades instead of springing the size", () => {
   expect(islandTransition(true)).toBe("opacity 120ms linear");
   expect(islandTransition(false)).toContain("width 380ms");
   expect(islandTransition(false)).not.toContain("opacity");
+});
+
+test("every state fits inside the fixed native window frame", () => {
+  const states: IslandVisualState[] = ["idle", "recording", "processing", "done", "notice", "call"];
+  const longNotice =
+    "Не удалось вставить текст автоматически: нет доступа к активному окну. Скопируйте текст вручную.";
+  for (const notchWidth of [180, 199, 220]) {
+    for (const notchHeight of [24, 32, 38]) {
+      const windowWidth = Math.max(notchWidth + 2 * ISLAND_WINDOW_SIDE_MARGIN, 440);
+      const windowHeight = notchHeight + ISLAND_WINDOW_NOTICE_RESERVE;
+      for (const state of states) {
+        for (const options of [
+          { cleanupEnabled: true, noticeText: "Коротко" },
+          { cleanupEnabled: true, noticeText: longNotice, ticker: true },
+        ]) {
+          const layout = computeIslandLayout(state, { notchWidth, notchHeight }, options);
+          expect(layout.width).toBeLessThanOrEqual(windowWidth);
+          expect(layout.height).toBeLessThanOrEqual(windowHeight);
+        }
+      }
+    }
+  }
 });

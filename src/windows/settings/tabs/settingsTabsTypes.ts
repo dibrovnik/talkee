@@ -50,6 +50,7 @@ interface LocalTranslatorInfo {
   name: string;
   status: "not_installed" | "downloading" | "ready" | "error";
   managed: boolean;
+  installed_bytes?: number | null;
   message?: string | null;
 }
 
@@ -77,7 +78,15 @@ interface ApiAdapterOption {
   defaultEndpoint: string;
   initials: string;
   accent: string;
+  /** Batch `GET /v1/models` + `/v1/audio/transcriptions` are reachable. */
   testable: boolean;
+  /** The default, Russian-first suggestion for new setups. */
+  recommended?: boolean;
+  /**
+   * Only the realtime WebSocket path is implemented for this provider; batch
+   * dictation needs an OpenAI-compatible `/v1/audio/transcriptions` endpoint.
+   */
+  realtimeOnly?: boolean;
   /** Kept for compatibility: no longer offered as a new suggestion. */
   legacy?: boolean;
 }
@@ -85,6 +94,8 @@ interface ApiAdapterOption {
 interface ApiAdapterModelOption {
   id: string;
   supportsStreaming?: boolean;
+  /** The provider transcribes Russian through the path Talkee uses. */
+  russian?: boolean;
 }
 
 const CUSTOM_API_MODEL_VALUE = "__custom_model__";
@@ -130,14 +141,45 @@ const API_ADAPTER_CATALOG: ApiAdapterOption[] = [
     description: "Подключение через OpenAI API для распознавания речи.",
     recommendedModel: "gpt-4o-transcribe",
     models: [
-      { id: "gpt-4o-transcribe", supportsStreaming: true },
-      { id: "gpt-4o-mini-transcribe", supportsStreaming: true },
-      { id: "gpt-realtime-whisper", supportsStreaming: true },
-      { id: "whisper-1" },
+      { id: "gpt-4o-transcribe", supportsStreaming: true, russian: true },
+      { id: "gpt-4o-mini-transcribe", supportsStreaming: true, russian: true },
+      { id: "whisper-1", russian: true },
+      { id: "gpt-realtime-whisper", supportsStreaming: true, russian: true },
     ],
     defaultEndpoint: "https://api.openai.com",
     initials: "AI",
     accent: "#0f172a",
+    testable: true,
+    recommended: true,
+  },
+  {
+    id: "groq",
+    name: "Groq API",
+    description: "Адаптер под быстрые hosted Whisper-модели Groq.",
+    recommendedModel: "whisper-large-v3-turbo",
+    models: [
+      { id: "whisper-large-v3-turbo", russian: true },
+      { id: "whisper-large-v3", russian: true },
+    ],
+    defaultEndpoint: "https://api.groq.com/openai",
+    initials: "GQ",
+    accent: "#f55036",
+    testable: true,
+  },
+  {
+    id: "mistral",
+    name: "Mistral AI",
+    description: "Адаптер под модели распознавания и обработки Mistral AI.",
+    recommendedModel: "voxtral-mini-latest",
+    models: [
+      // Voxtral's published language set does not include Russian: keep it for
+      // European languages and do not show an RU badge.
+      { id: "voxtral-mini-latest" },
+      { id: "voxtral-mini-transcribe-realtime-2602", supportsStreaming: true },
+    ],
+    defaultEndpoint: "https://api.mistral.ai",
+    initials: "MI",
+    accent: "#ff7000",
     testable: true,
   },
   {
@@ -146,6 +188,9 @@ const API_ADAPTER_CATALOG: ApiAdapterOption[] = [
     description: "Адаптер для облачного распознавания речи через Deepgram.",
     recommendedModel: "nova-3",
     models: [
+      // The provider supports `ru` (Nova-3 language prompting, Nova-2 36-language
+      // list), but Talkee's realtime socket does not send a language parameter
+      // yet, so no RU badge until that backend follow-up lands.
       { id: "nova-3", supportsStreaming: true },
       { id: "nova-2", supportsStreaming: true },
     ],
@@ -153,6 +198,41 @@ const API_ADAPTER_CATALOG: ApiAdapterOption[] = [
     initials: "DG",
     accent: "#13ef93",
     testable: false,
+    realtimeOnly: true,
+  },
+  {
+    id: "elevenlabs",
+    name: "ElevenLabs API",
+    description: "Адаптер для speech-to-text сценариев через ElevenLabs.",
+    recommendedModel: "scribe_v2_realtime",
+    models: [
+      { id: "scribe_v2_realtime", supportsStreaming: true, russian: true },
+      { id: "scribe_v3_live", supportsStreaming: true, russian: true },
+    ],
+    defaultEndpoint: "https://api.elevenlabs.io",
+    initials: "EL",
+    accent: "#111827",
+    testable: false,
+    realtimeOnly: true,
+  },
+  {
+    id: "assemblyai",
+    name: "AssemblyAI",
+    description: "Адаптер для распознавания речи через AssemblyAI.",
+    recommendedModel: "universal-3-6-pro",
+    models: [
+      // Universal Pro auto-detects and code-switches, so Russian works
+      // without an explicit language parameter.
+      { id: "universal-3-6-pro", supportsStreaming: true, russian: true },
+      { id: "universal-3-5-pro", supportsStreaming: true },
+      { id: "u3-rt-pro", supportsStreaming: true },
+      { id: "whisper-rt", supportsStreaming: true },
+    ],
+    defaultEndpoint: "https://streaming.assemblyai.com",
+    initials: "AA",
+    accent: "#2563eb",
+    testable: false,
+    realtimeOnly: true,
   },
   {
     id: "cartesia",
@@ -166,35 +246,6 @@ const API_ADAPTER_CATALOG: ApiAdapterOption[] = [
     testable: false,
   },
   {
-    id: "mistral",
-    name: "Mistral AI",
-    description: "Адаптер под модели распознавания и обработки Mistral AI.",
-    recommendedModel: "voxtral-mini-latest",
-    models: [
-      { id: "voxtral-mini-latest" },
-      { id: "voxtral-mini-transcribe-realtime-2602", supportsStreaming: true },
-    ],
-    defaultEndpoint: "https://api.mistral.ai",
-    initials: "MI",
-    accent: "#ff7000",
-    testable: false,
-  },
-  {
-    id: "elevenlabs",
-    name: "ElevenLabs API",
-    description: "Адаптер для speech-to-text сценариев через ElevenLabs.",
-    recommendedModel: "scribe_v2",
-    models: [
-      { id: "scribe_v2" },
-      { id: "scribe_v1" },
-      { id: "scribe_v2_realtime", supportsStreaming: true },
-    ],
-    defaultEndpoint: "https://api.elevenlabs.io",
-    initials: "EL",
-    accent: "#111827",
-    testable: false,
-  },
-  {
     id: "fireworks",
     name: "Fireworks AI API",
     description: "Адаптер под hosted speech-модели Fireworks AI.",
@@ -203,32 +254,6 @@ const API_ADAPTER_CATALOG: ApiAdapterOption[] = [
     defaultEndpoint: "",
     initials: "FW",
     accent: "#f97316",
-    testable: false,
-  },
-  {
-    id: "groq",
-    name: "Groq API",
-    description: "Адаптер под быстрые hosted Whisper-модели Groq.",
-    recommendedModel: "whisper-large-v3-turbo",
-    models: [{ id: "whisper-large-v3-turbo" }, { id: "whisper-large-v3" }],
-    defaultEndpoint: "",
-    initials: "GQ",
-    accent: "#f55036",
-    testable: false,
-  },
-  {
-    id: "assemblyai",
-    name: "AssemblyAI",
-    description: "Адаптер для распознавания речи через AssemblyAI.",
-    recommendedModel: "universal",
-    models: [
-      { id: "universal" },
-      { id: "u3-rt-pro", supportsStreaming: true },
-      { id: "whisper-rt", supportsStreaming: true },
-    ],
-    defaultEndpoint: "https://streaming.assemblyai.com",
-    initials: "AA",
-    accent: "#2563eb",
     testable: false,
   },
   {
@@ -245,21 +270,38 @@ const API_ADAPTER_CATALOG: ApiAdapterOption[] = [
   {
     id: "xai",
     name: "xAI API",
-    description: "Адаптер под API xAI для будущих voice/STT сценариев.",
+    description: "Только realtime-транскрибация через xAI; batch-путь не подключён.",
     recommendedModel: "grok-transcribe",
     models: [{ id: "grok-transcribe", supportsStreaming: true }],
     defaultEndpoint: "https://api.x.ai",
     initials: "xAI",
     accent: "#000000",
     testable: false,
+    realtimeOnly: true,
   },
 ];
 
-// The visible API suggestions are deliberately short: the two Russian-capable
-// adapters plus a manual endpoint/model field on every card. The rest of the
-// catalog stays compiled in so a previously configured adapter can still be
-// shown, verified and kept instead of silently falling back to another one.
-const CURATED_API_ADAPTER_IDS: ApiAdapterId[] = ["openai", "groq"];
+/**
+ * First-screen suggestions. Every adapter here reaches a path that is wired in
+ * Rust: either batch `POST /v1/audio/transcriptions` (`testable`) or the
+ * provider WebSocket in `src-tauri/src/realtime.rs` (`realtimeOnly`).
+ *
+ * RU badges are only set where Russian actually works through Talkee's path:
+ * OpenAI (transcription language list / Whisper, language is sent), Groq Whisper
+ * (language is sent), ElevenLabs Scribe (auto-detection, Russian at ≤5% WER) and
+ * AssemblyAI Universal-3.6 Pro (auto-detection, Russian added in 3.6). Mistral
+ * Voxtral has no Russian in its language set. Deepgram lists `ru`, but the
+ * realtime socket does not send a language yet, so it gets no badge until that
+ * backend follow-up lands.
+ */
+const CURATED_API_ADAPTER_IDS: ApiAdapterId[] = [
+  "openai",
+  "groq",
+  "mistral",
+  "deepgram",
+  "elevenlabs",
+  "assemblyai",
+];
 
 const API_ADAPTERS: ApiAdapterOption[] = API_ADAPTER_CATALOG.filter((adapter) =>
   CURATED_API_ADAPTER_IDS.includes(adapter.id),
@@ -308,6 +350,8 @@ interface LocalModelOption {
   initials: string;
   accent: string;
   recommended?: boolean;
+  /** Strong Russian recognition; shows the RU badge. */
+  russian?: boolean;
   runtimeReady?: boolean;
   unavailableReason?: string;
   downloadBytes?: number;
@@ -350,7 +394,6 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
     languageLabel: "40",
     initials: "N3",
     accent: "#76b900",
-    recommended: true,
     runtimeReady: true,
     downloadBytes: 716_000_000,
     supportsStreaming: true,
@@ -370,6 +413,8 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
     languageLabel: "1",
     initials: "GA",
     accent: "#111827",
+    recommended: true,
+    russian: true,
     runtimeReady: true,
     downloadBytes: 183_948_704,
   },
@@ -386,6 +431,7 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
     speed: "быстро",
     accuracy: "высокая",
     languageLabel: "99+",
+    russian: true,
     initials: "WT",
     accent: "#0f172a",
     runtimeReady: true,
@@ -403,6 +449,7 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
     speed: "быстро",
     accuracy: "средняя",
     languageLabel: "99+",
+    russian: true,
     initials: "WS",
     accent: "#334155",
     runtimeReady: true,
@@ -420,6 +467,7 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
     speed: "средне",
     accuracy: "максимальная",
     languageLabel: "99+",
+    russian: true,
     initials: "W3",
     accent: "#1e293b",
     runtimeReady: true,
@@ -438,6 +486,7 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
     speed: "средне",
     accuracy: "высокая",
     languageLabel: "99+",
+    russian: true,
     initials: "WM",
     accent: "#475569",
     runtimeReady: true,
@@ -455,6 +504,7 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
     speed: "очень быстро",
     accuracy: "базовая",
     languageLabel: "99+",
+    russian: true,
     initials: "WB",
     accent: "#64748b",
     runtimeReady: true,
@@ -473,6 +523,7 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
     speed: "очень быстро",
     accuracy: "низкая+",
     languageLabel: "99+",
+    russian: true,
     initials: "WT",
     accent: "#94a3b8",
     runtimeReady: true,
@@ -589,14 +640,13 @@ const LOCAL_MODEL_CATALOG: LocalModelOption[] = [
   },
 ];
 
-// Visible local recognition suggestions: exactly the three Russian/capable
-// models. Every other model the runtime already supports stays in the catalog
-// for compatibility (old `whisperModel` values, installed GGUF files, aliases)
-// and is shown only when it is installed or currently selected.
+// First-screen local suggestions: the Russian-first line-up. Every other model
+// the runtime supports is still shown — under the "all local models" group — so
+// older `whisperModel` values, installed GGUF files and aliases stay reachable.
 const CURATED_LOCAL_MODEL_IDS = [
-  "nemotron-35-asr-streaming-06b",
   "gigaam-v3-e2e-rnnt",
   "whisper-large-v3-turbo",
+  "whisper-large-v3",
 ];
 
 const LOCAL_MODEL_OPTIONS: LocalModelOption[] = CURATED_LOCAL_MODEL_IDS.map((id) =>
@@ -726,16 +776,16 @@ const LOCAL_OTHER_COMPONENTS: LocalOtherComponent[] = [
 // Russian text lives in the i18n dictionary fragment (settingsModels); these maps
 // keep the keys statically typed so they satisfy the MsgKey union.
 const API_ADAPTER_DESCRIPTION_KEYS: Record<ApiAdapterId, MsgKey> = {
-  openai: "models.adapter.openai.description",
-  deepgram: "models.adapter.deepgram.description",
+  openai: "modelsExtra.adapter.openai.desc",
+  deepgram: "modelsExtra.adapter.deepgram.desc",
   cartesia: "models.adapter.cartesia.description",
-  mistral: "models.adapter.mistral.description",
-  elevenlabs: "models.adapter.elevenlabs.description",
+  mistral: "modelsExtra.adapter.mistral.desc",
+  elevenlabs: "modelsExtra.adapter.elevenlabs.desc",
   fireworks: "models.adapter.fireworks.description",
-  groq: "models.adapter.groq.description",
-  assemblyai: "models.adapter.assemblyai.description",
+  groq: "modelsExtra.adapter.groq.desc",
+  assemblyai: "modelsExtra.adapter.assemblyai.desc",
   volcengine: "models.adapter.volcengine.description",
-  xai: "models.adapter.xai.description",
+  xai: "modelsExtra.adapter.xai.desc",
 };
 
 const LOCAL_MODEL_DESCRIPTION_KEYS: Record<string, MsgKey> = {

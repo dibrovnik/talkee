@@ -713,6 +713,7 @@ pub struct LocalLlmModel {
     description: String,
     file_name: String,
     size_label: String,
+    installed_bytes: Option<u64>,
     min_ram_gb: u32,
     profile_label: String,
     languages_label: String,
@@ -747,6 +748,11 @@ pub fn list_local_llm_models(
             description: model.description.to_string(),
             file_name: model.file_name.to_string(),
             size_label: model.size_label.to_string(),
+            installed_bytes: model_path(&app, model)
+                .ok()
+                .and_then(|path| std::fs::metadata(path).ok())
+                .filter(|metadata| metadata.is_file())
+                .map(|metadata| metadata.len()),
             min_ram_gb: model.min_ram_gb,
             profile_label: model.profile_label.to_string(),
             languages_label: model.languages_label.to_string(),

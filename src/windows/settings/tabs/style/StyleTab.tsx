@@ -1,7 +1,15 @@
+import { Collapsible } from "@animate-ui/react/primitives/radix-ui/collapsible";
 import { type ReactElement, useState } from "react";
+import "../../../../styles/filters.css";
 import { DictationHotkeyControl } from "../../../../components/DictationHotkeyControl";
 import { selectCleanupPreset, toggleCleanup } from "../../../../lib/cleanupToggle";
-import { type Icon, IconBriefcase, IconCode, IconMessage } from "../../../../lib/icons";
+import {
+  type Icon,
+  IconBriefcase,
+  IconChevronDown,
+  IconCode,
+  IconMessage,
+} from "../../../../lib/icons";
 import { logError } from "../../../../lib/logger";
 import { type AppSettings, listPromptsByKind } from "../../../../lib/store";
 import { TRANSCRIPTION_STYLE_OPTIONS } from "../../../../lib/transcriptionPrompts";
@@ -29,6 +37,7 @@ export function StyleTab(): ReactElement | null {
   } = useSettingsTabsState("style");
 
   const [cleanupError, setCleanupError] = useState("");
+  const [previewOpen, setPreviewOpen] = useState(false);
   if (!settings) return null;
   const changeCleanup = async (): Promise<void> => {
     try {
@@ -100,33 +109,38 @@ export function StyleTab(): ReactElement | null {
       </div>
 
       {styleTabView === "style" && (
-        <OptionList ariaLabel={t("models.styleTab.style")}>
-          {listPromptsByKind(settings, "cleanup").map((st) => {
-            const isActive = settings.selectedCleanupPromptId === st.id;
-            const Icon = STYLE_ICONS[st.id as AppSettings["style"]] ?? IconMessage;
+        <section className="ui-panel">
+          <div className="ui-panel__head">
+            <h3 className="ui-panel__title">{t("cleanup.styles")}</h3>
+          </div>
+          <OptionList flat ariaLabel={t("models.styleTab.style")}>
+            {listPromptsByKind(settings, "cleanup").map((st) => {
+              const isActive = settings.selectedCleanupPromptId === st.id;
+              const Icon = STYLE_ICONS[st.id as AppSettings["style"]] ?? IconMessage;
 
-            return (
-              <OptionCard
-                key={st.id}
-                active={isActive}
-                icon={<Icon size={16} />}
-                title={st.name}
-                description={
-                  TRANSCRIPTION_STYLE_OPTIONS.find((option) => option.id === st.id)?.description ??
-                  st.prompt
-                }
-                onClick={() =>
-                  void selectCleanupPreset(st.id)
-                    .then(syncSettings)
-                    .catch((error) => {
-                      setCleanupError(String(error));
-                      logError("CLEANUP", String(error));
-                    })
-                }
-              />
-            );
-          })}
-        </OptionList>
+              return (
+                <OptionCard
+                  key={st.id}
+                  active={isActive}
+                  icon={<Icon size={16} />}
+                  title={st.name}
+                  description={
+                    TRANSCRIPTION_STYLE_OPTIONS.find((option) => option.id === st.id)
+                      ?.description ?? st.prompt
+                  }
+                  onClick={() =>
+                    void selectCleanupPreset(st.id)
+                      .then(syncSettings)
+                      .catch((error) => {
+                        setCleanupError(String(error));
+                        logError("CLEANUP", String(error));
+                      })
+                  }
+                />
+              );
+            })}
+          </OptionList>
+        </section>
       )}
 
       {styleTabView === "prompts" && (
@@ -134,29 +148,34 @@ export function StyleTab(): ReactElement | null {
       )}
 
       {IS_DEV && styleTabView === "style" && (
-        <details className="ui-form-group ui-disclosure-panel">
-          <summary className="ui-disclosure-panel__summary">
-            <div className="ui-section-row__main">
-              <div className="ui-section-row__title">{t("models.preview.title")}</div>
-              <div className="ui-section-row__desc">{t("models.preview.desc")}</div>
-            </div>
-            {promptPreview && <Badge>v{promptPreview.version}</Badge>}
-          </summary>
+        <Collapsible.Root open={previewOpen} onOpenChange={setPreviewOpen} className="ui-panel">
+          <Collapsible.Trigger className="ui-panel__head ui-preview-trigger">
+            <span>
+              <span className="ui-panel__title">{t("filtersExtra.promptPreview")}</span>
+              <span className="ui-panel__meta">{t("models.preview.desc")}</span>
+            </span>
+            <span className="ui-collapse__summary">
+              {promptPreview && <Badge>v{promptPreview.version}</Badge>}
+              <IconChevronDown size={14} stroke={2} className="ui-collapse__chevron" />
+            </span>
+          </Collapsible.Trigger>
 
-          <div className="ui-disclosure-panel__body">
+          <Collapsible.Content>
             {promptPreviewError ? (
-              <div className="ui-form-feedback ui-form-feedback--error">
-                {t("models.preview.buildError", { error: promptPreviewError })}
+              <div className="ui-flat-block">
+                <div className="ui-form-feedback ui-form-feedback--error">
+                  {t("models.preview.buildError", { error: promptPreviewError })}
+                </div>
               </div>
             ) : promptPreview ? (
               <>
-                <div className="ui-form-stack">
-                  <div className="ui-form-field__label">{t("models.preview.profile")}</div>
+                <div className="ui-flat-block">
+                  <div className="ui-flat-block__meta">{t("models.preview.profile")}</div>
                   <div className="ui-code-inline">{promptPreview.profileKey}</div>
                 </div>
 
-                <div className="ui-form-stack">
-                  <div className="ui-form-field__label">{t("models.preview.layers")}</div>
+                <div className="ui-flat-block">
+                  <div className="ui-flat-block__meta">{t("models.preview.layers")}</div>
                   <div className="ui-speaker-list">
                     {promptPreview.layers.map((layer) => (
                       <Badge key={layer} className="ui-code-inline">
@@ -166,16 +185,18 @@ export function StyleTab(): ReactElement | null {
                   </div>
                 </div>
 
-                <div className="ui-form-stack">
-                  <div className="ui-form-field__label">{t("models.preview.promptText")}</div>
+                <div className="ui-flat-block">
+                  <div className="ui-flat-block__meta">{t("filtersExtra.promptText")}</div>
                   <pre className="ui-code-block">{promptPreview.prompt}</pre>
                 </div>
               </>
             ) : (
-              <div className="ui-form-feedback">{t("models.preview.building")}</div>
+              <div className="ui-flat-block">
+                <div className="ui-form-feedback">{t("models.preview.building")}</div>
+              </div>
             )}
-          </div>
-        </details>
+          </Collapsible.Content>
+        </Collapsible.Root>
       )}
     </div>
   );

@@ -20,6 +20,7 @@ import {
 import { TextTicker } from "../ticker/TextTicker";
 import { TICKER_PILL_WIDTH } from "../ticker/tickerText";
 import { WidgetRecordButton } from "../WidgetRecordButton";
+import "../../../styles/island.css";
 import {
   ACTIVE_WIDGET_SHELL_HEIGHT,
   ACTIVE_WIDGET_SHELL_WIDTH,
@@ -56,33 +57,9 @@ export type WidgetLiveTranslationState = "idle" | "starting" | "recording" | "st
 const FRAME_INTERVAL_MS = 1000 / 30;
 
 const WIDGET_WAVES = [
-  {
-    className: "widget-wave-line-1",
-    dur: "2.8s",
-    values: [
-      "M0 17 C 24 16, 42 16, 58 17 S 82 5, 96 6 S 122 28, 140 17 S 174 16, 190 17",
-      "M0 17 C 24 17, 42 16, 58 17 S 82 8, 96 9 S 122 25, 140 17 S 174 17, 190 17",
-      "M0 17 C 24 16, 42 16, 58 17 S 82 5, 96 6 S 122 28, 140 17 S 174 16, 190 17",
-    ],
-  },
-  {
-    className: "widget-wave-line-2",
-    dur: "3.4s",
-    values: [
-      "M0 17 C 20 18, 42 18, 58 17 S 78 30, 96 29 S 118 4, 138 17 S 170 18, 190 17",
-      "M0 17 C 22 17, 42 18, 58 17 S 80 26, 96 25 S 118 8, 138 17 S 170 17, 190 17",
-      "M0 17 C 20 18, 42 18, 58 17 S 78 30, 96 29 S 118 4, 138 17 S 170 18, 190 17",
-    ],
-  },
-  {
-    className: "widget-wave-line-3",
-    dur: "3.1s",
-    values: [
-      "M0 17 C 22 17, 44 16, 60 17 S 84 11, 96 12 S 116 23, 136 17 S 170 16, 190 17",
-      "M0 17 C 22 16, 44 17, 60 17 S 84 13, 96 14 S 116 21, 136 17 S 170 17, 190 17",
-      "M0 17 C 22 17, 44 16, 60 17 S 84 11, 96 12 S 116 23, 136 17 S 170 16, 190 17",
-    ],
-  },
+  "M0 17 C 24 16, 42 16, 58 17 S 82 5, 96 6 S 122 28, 140 17 S 174 16, 190 17",
+  "M0 17 C 20 18, 42 18, 58 17 S 78 30, 96 29 S 118 4, 138 17 S 170 18, 190 17",
+  "M0 17 C 22 17, 44 16, 60 17 S 84 11, 96 12 S 116 23, 136 17 S 170 16, 190 17",
 ] as const;
 
 interface PillPresentationProps {
@@ -102,6 +79,7 @@ interface PillPresentationProps {
   handleDragPointerUp: DragHandlers["onPointerUp"];
   cleanupEnabled: boolean;
   displayWidgetState: "idle" | "recording" | "processing";
+  pasteDone: boolean;
   latestCopyText: string | null;
   toggleManualRecording: () => void;
   rememberPasteTargetWindow: () => void;
@@ -137,6 +115,7 @@ export function PillPresentation({
   handleDragPointerUp,
   cleanupEnabled,
   displayWidgetState,
+  pasteDone,
   latestCopyText,
   toggleManualRecording,
   rememberPasteTargetWindow,
@@ -157,6 +136,7 @@ export function PillPresentation({
   const { t } = useI18n();
   return (
     <div
+      className="talkee-pill"
       style={{
         width: "100vw",
         height: "100vh",
@@ -259,6 +239,7 @@ export function PillPresentation({
               ) : null}
               {!tickerText && displayWidgetState === "idle" && (
                 <IdlePill
+                  pasteDone={pasteDone}
                   latestCopyText={latestCopyText}
                   onToggleRecording={toggleManualRecording}
                   onClick={openLatestFileResult}
@@ -353,13 +334,14 @@ function TickerPill({
           width: "100%",
           height: "100%",
           borderRadius: 999,
-          background: "#050505",
+          background: "#0a0a0a",
           display: "flex",
           alignItems: "center",
           gap: 8,
           padding: "0 14px 0 12px",
           overflow: "hidden",
         }}
+        className="pill-ticker"
       >
         {live && (
           <span
@@ -526,7 +508,7 @@ function CallBubble({
       : isSuccess
         ? "#fff"
         : copyIconColor;
-  const background = "#050505";
+  const background = "#0a0a0a";
   const iconSize = 12;
 
   return (
@@ -545,12 +527,12 @@ function CallBubble({
         aria-label={title}
         title={title}
         role="button"
+        className="pill-bubble"
         style={{
           width: CALL_BUBBLE_SIZE,
           height: CALL_BUBBLE_SIZE,
           borderRadius: 999,
           background,
-          border: "none",
           color: iconColor,
           display: "grid",
           placeItems: "center",
@@ -623,11 +605,12 @@ function LiveTranslationBubble({
         aria-pressed={isActive}
         aria-disabled={disabled}
         title={title}
+        className="pill-bubble"
         style={{
           width: CALL_BUBBLE_SIZE,
           height: CALL_BUBBLE_SIZE,
           borderRadius: 999,
-          background: "#050505",
+          background: "#0a0a0a",
           color: disabled
             ? "rgba(255,255,255,0.28)"
             : isActive
@@ -656,6 +639,7 @@ interface DragHandlers {
 }
 
 function IdlePill({
+  pasteDone,
   latestCopyText,
   onToggleRecording,
   onClick,
@@ -665,6 +649,7 @@ function IdlePill({
   onPointerUp,
   onPointerCancel,
 }: DragHandlers & {
+  pasteDone: boolean;
   latestCopyText: string | null;
   onToggleRecording: () => void;
   onClick: () => void;
@@ -711,7 +696,13 @@ function IdlePill({
         height={WIDGET_SHELL_HEIGHT}
         scale={isHovered ? IDLE_HOVER_SCALE : 1}
       >
-        <FlowRecordingWidget state="idle" controlsVisible={controlsVisible} />
+        {pasteDone && !controlsVisible ? (
+          <span className="widget-paste-done" role="status" aria-label={t("widget.pasted")}>
+            <IconCheck size={14} weight="bold" aria-hidden="true" />
+          </span>
+        ) : (
+          <FlowRecordingWidget state="idle" controlsVisible={controlsVisible} />
+        )}
       </WidgetCoreShell>
       <div
         style={{
@@ -729,6 +720,7 @@ function IdlePill({
         {canCopy && (
           <button
             type="button"
+            className="widget-idle-action"
             aria-label={t("widget.idle.copyLatest")}
             title={copySucceeded ? t("widget.idle.copied") : t("widget.idle.copy")}
             onPointerDown={(event) => {
@@ -828,12 +820,13 @@ function FlowRecordingWidget({
   controlsVisible?: boolean;
   longMark?: "record" | "phone" | "success" | "error";
 }): ReactNode {
+  const { t } = useI18n();
   const showWave = state !== "idle";
   const isRecording = state === "recording" || state === "long";
   const widgetRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!isRecording) {
+    if (!isRecording || stream) {
       widgetRef.current?.style.setProperty("--widget-wave-scale", "1");
       widgetRef.current?.style.setProperty("--widget-wave-opacity", "1");
       return;
@@ -849,7 +842,10 @@ function FlowRecordingWidget({
       const quietFloor = rms > 0.003 ? 0.1 : 0.025;
       smoothedLevel = smoothedLevel * 0.48 + Math.max(quietFloor, boostedLevel) * 0.52;
 
-      widgetRef.current?.style.setProperty("--widget-wave-scale", String(1 + smoothedLevel * 0.42));
+      widgetRef.current?.style.setProperty(
+        "--widget-wave-scale",
+        String(0.3 + smoothedLevel * 0.93),
+      );
       widgetRef.current?.style.setProperty(
         "--widget-wave-opacity",
         String(0.82 + smoothedLevel * 0.18),
@@ -866,10 +862,10 @@ function FlowRecordingWidget({
       disposed = true;
       unlisten?.();
     };
-  }, [isRecording]);
+  }, [isRecording, stream]);
 
   useEffect(() => {
-    if (!stream || state !== "recording") {
+    if (!stream || !isRecording) {
       return;
     }
 
@@ -906,7 +902,10 @@ function FlowRecordingWidget({
       const quietFloor = rms > 0.003 ? 0.1 : 0.025;
       smoothedLevel = smoothedLevel * 0.48 + Math.max(quietFloor, boostedLevel) * 0.52;
 
-      widgetRef.current?.style.setProperty("--widget-wave-scale", String(1 + smoothedLevel * 0.42));
+      widgetRef.current?.style.setProperty(
+        "--widget-wave-scale",
+        String(0.3 + smoothedLevel * 0.93),
+      );
       widgetRef.current?.style.setProperty(
         "--widget-wave-opacity",
         String(0.82 + smoothedLevel * 0.18),
@@ -921,13 +920,16 @@ function FlowRecordingWidget({
       source.disconnect();
       void audioContext.close();
     };
-  }, [state, stream]);
+  }, [isRecording, stream]);
 
   return (
     <div
+      key={state}
       ref={widgetRef}
       className={`flow-recording-widget is-${state}${controlsVisible ? " is-controls-visible" : ""}`}
-      aria-hidden="true"
+      role="status"
+      aria-label={showWave ? t(isRecording ? "widget.listening" : "widget.processing") : undefined}
+      aria-hidden={!showWave}
     >
       {state === "idle" && (
         <div className="flow-widget-idle">
@@ -937,26 +939,16 @@ function FlowRecordingWidget({
       )}
       {showWave && (
         <svg viewBox="0 0 190 34" preserveAspectRatio="none" aria-hidden="true">
-          {WIDGET_WAVES.map((wave) => (
+          {WIDGET_WAVES.map((path, index) => (
             <path
-              key={wave.className}
-              className={`widget-wave-line ${wave.className}`}
-              d={wave.values[0]}
-            >
-              <animate
-                attributeName="d"
-                dur={wave.dur}
-                values={wave.values.join("; ")}
-                keyTimes="0; 0.5; 1"
-                calcMode="spline"
-                keySplines="0.45 0 0.55 1; 0.45 0 0.55 1"
-                repeatCount="indefinite"
-              />
-            </path>
+              key={path}
+              className={`widget-wave-line widget-wave-line-${index + 1}`}
+              d={path}
+            />
           ))}
         </svg>
       )}
-      {state === "long" && (
+      {isRecording && (
         <span className={`flow-widget-long-mark is-${longMark}`}>
           {longMark === "phone" && <IconPhoneCall size={9} stroke={2.2} />}
           {longMark === "success" && <IconCheck size={9} stroke={2.6} />}

@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import {
@@ -10,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { DictationHotkeyControl } from "../../../components/DictationHotkeyControl";
 import { LANGUAGES } from "../../../config/languages";
 import { DOCK_VISIBILITY_CHANGED_EVENT, SETTINGS_UPDATED_EVENT } from "../../../lib/hotkeyEvents";
-import { useI18n } from "../../../lib/i18n";
+import { type MsgKey, useI18n } from "../../../lib/i18n";
 import { IconMail } from "../../../lib/icons";
 import { logError, logInfo } from "../../../lib/logger";
 import { checkMicrophonePermission } from "../../../lib/permissions";
@@ -37,9 +38,47 @@ import { SelectMenu } from "../../../ui/SelectMenu";
 import { Slider } from "../../../ui/Slider";
 import { TextField } from "../../../ui/TextField";
 import { Toggle } from "../../../ui/Toggle";
+import { toastError, toastInfo, toastSuccess } from "../../../ui/toast";
 import { RecordingIndicatorSection } from "./RecordingIndicatorSection";
 
 const SUPPORT_EMAIL = "david.perov60@gmail.com";
+
+type UpdateOptions = {
+  /** Toast title after the save; null keeps the change silent (slider drags). */
+  success?: MsgKey | null;
+  /** Stable id so repeated changes to one setting replace the previous toast. */
+  toastId?: string;
+};
+
+function settingsToastForPatch(patch: AppSettingsPatch): MsgKey | null {
+  if (patch.theme !== undefined) return "toast.settings.theme";
+  if (patch.uiLanguage !== undefined) return "toast.settings.language";
+  if (patch.language !== undefined) return "toast.settings.recognitionLanguage";
+  if (patch.micId !== undefined) return "toast.settings.microphone";
+  if (patch.callSpeakerDiarization !== undefined) return "toast.settings.diarization";
+  if (patch.recordingHotkeyMode !== undefined) return "toast.settings.hotkeyMode";
+  if (patch.textDisplay !== undefined) return "toast.settings.textDisplay";
+  if (patch.widgetPresentation !== undefined || patch.islandFallback !== undefined) {
+    return "toast.settings.presentation";
+  }
+  if (patch.widgetScale !== undefined) return "toast.settings.widgetScale";
+  if (patch.realtimeTranscriptionEnabled !== undefined) {
+    return patch.realtimeTranscriptionEnabled
+      ? "toast.settings.realtimeOn"
+      : "toast.settings.realtimeOff";
+  }
+  if (patch.saveRecordingAudio !== undefined) {
+    return patch.saveRecordingAudio ? "toast.settings.saveAudioOn" : "toast.settings.saveAudioOff";
+  }
+  if (patch.showInDock !== undefined) {
+    return patch.showInDock ? "toast.settings.dockOn" : "toast.settings.dockOff";
+  }
+  return "toast.saved";
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 type MicAvailabilityState = "ready" | "missing-selected" | "permission-needed" | "empty";
 
@@ -63,13 +102,26 @@ export function SettingsTab() {
   const [autostartLoaded, setAutostartLoaded] = useState(false);
   const [autostartPending, setAutostartPending] = useState(false);
   const [appDataDir, setAppDataDir] = useState("");
-  const [supportFeedback, setSupportFeedback] = useState("");
+  const [appVersion, setAppVersion] = useState("");
 
   useEffect(() => {
-    getSettings({ reload: true }).then((s) => {
-      setSettings(s);
-      settingsRef.current = s;
-    });
+    void getVersion()
+      .then(setAppVersion)
+      .catch(() => setAppVersion(""));
+  }, []);
+
+  useEffect(() => {
+    getSettings({ reload: true })
+      .then((s) => {
+        setSettings(s);
+        settingsRef.current = s;
+      })
+      .catch((error) => {
+        void logError("SETTINGS", `Failed to load settings: ${errorMessage(error)}`);
+        toastError(t("toast.settings.loadFailed"), errorMessage(error), {
+          id: "settings-load",
+        });
+      });
   }, []);
 
   // The tray can toggle the Dock icon while this tab is open; Rust saves it.
@@ -86,14 +138,18 @@ export function SettingsTab() {
   }, []);
 
   const updateShowInDock = async (show: boolean): Promise<void> => {
-    await update({ showInDock: show });
+    const saved = await update({ showInDock: show }, { success: null });
+    if (!saved) return;
     try {
       await invoke("set_dock_visibility", { show });
+      toastSuccess(t(show ? "toast.settings.dockOn" : "toast.settings.dockOff"), undefined, {
+        id: "settings-showInDock",
+      });
     } catch (error) {
-      void logError(
-        "SETTINGS",
-        `Failed to apply Dock icon visibility: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      void logError("SETTINGS", `Failed to apply Dock icon visibility: ${errorMessage(error)}`);
+      toastError(t("toast.settings.dockFailed"), errorMessage(error), {
+        id: "settings-showInDock",
+      });
     }
   };
 
@@ -210,11 +266,16 @@ export function SettingsTab() {
     };
   }, [settings?.micId]);
 
-  const update = async (patch: AppSettingsPatch): Promise<AppSettings | null> => {
+  const update = async (
+    patch: AppSettingsPatch,
+    options: UpdateOptions = {},
+  ): Promise<AppSettings | null> => {
     if (!settingsRef.current) return null;
     const s = mergeAppSettingsPatch(settingsRef.current, patch);
     settingsRef.current = s;
     setSettings(s);
+    const patchKeys = Object.keys(patch);
+    const toastId = options.toastId ?? `settings-${patchKeys[0] ?? "saved"}`;
     const scaleRequestId =
       patch.widgetScale === undefined ? null : ++widgetScaleSaveRequestRef.current;
     if (scaleRequestId !== null) {
@@ -223,7 +284,24 @@ export function SettingsTab() {
         `requestId=${scaleRequestId} stage=queued scale=${normalizeWidgetScale(patch.widgetScale)}`,
       );
     }
-    await saveSettings(patch);
+    try {
+      await saveSettings(patch);
+    } catch (error) {
+      void logError(
+        "SETTINGS",
+        `Failed to save settings (${patchKeys.join(", ")}): ${errorMessage(error)}`,
+      );
+      toastError(t("toast.settings.saveFailed"), errorMessage(error), { id: toastId });
+      // The optimistic state above may not match the store: re-read it so the
+      // next interaction starts from what actually persisted.
+      const latestRequestId = widgetScaleSaveRequestRef.current;
+      const fresh = await getSettings({ reload: true }).catch(() => null);
+      if (fresh && (patch.widgetScale === undefined || latestRequestId === scaleRequestId)) {
+        settingsRef.current = fresh;
+        setSettings(fresh);
+      }
+      return null;
+    }
     if (scaleRequestId !== null) {
       void logInfo(
         "WIDGET_SCALE",
@@ -236,7 +314,26 @@ export function SettingsTab() {
         `Failed to emit settings update event: ${e instanceof Error ? e.message : String(e)}`,
       );
     });
+    const successKey =
+      options.success === undefined ? settingsToastForPatch(patch) : options.success;
+    if (successKey) {
+      toastSuccess(t(successKey), undefined, { id: toastId });
+    }
     return s;
+  };
+
+  const handleHotkeySettingsChange = (latestSettings: AppSettings): void => {
+    const previous = settingsRef.current;
+    settingsRef.current = latestSettings;
+    setSettings(latestSettings);
+    if (!previous) return;
+    if (
+      previous.hotkey !== latestSettings.hotkey ||
+      previous.cleanupRecordingHotkey !== latestSettings.cleanupRecordingHotkey ||
+      previous.cleanupToggleHotkey !== latestSettings.cleanupToggleHotkey
+    ) {
+      toastSuccess(t("toast.settings.hotkey"), undefined, { id: "settings-hotkey" });
+    }
   };
 
   const contactSupport = async (): Promise<void> => {
@@ -246,22 +343,15 @@ export function SettingsTab() {
 
     try {
       await openUrl(mailto);
-      setSupportFeedback("");
+      toastSuccess(t("toast.settings.supportOpened"), SUPPORT_EMAIL, { id: "settings-support" });
     } catch (error) {
-      void logError(
-        "SETTINGS",
-        `Failed to open support mail: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      void logError("SETTINGS", `Failed to open support mail: ${errorMessage(error)}`);
       // Fallback: put the address on the clipboard so support is still reachable.
       try {
         await navigator.clipboard.writeText(SUPPORT_EMAIL);
-        setSupportFeedback(
-          t("settingsGeneralExtra.support.mailCopied", {
-            email: SUPPORT_EMAIL,
-          }),
-        );
+        toastInfo(t("toast.settings.supportCopied"), SUPPORT_EMAIL, { id: "settings-support" });
       } catch {
-        setSupportFeedback(t("settingsGeneralExtra.support.writeUs", { email: SUPPORT_EMAIL }));
+        toastError(t("toast.settings.supportFailed"), SUPPORT_EMAIL, { id: "settings-support" });
       }
     }
   };
@@ -285,11 +375,16 @@ export function SettingsTab() {
       setAutostartEnabled(confirmedEnabled);
       setAutostartLoaded(true);
       void logInfo("SETTINGS", `Autostart ${confirmedEnabled ? "enabled" : "disabled"}`);
-    } catch (error) {
-      void logError(
-        "SETTINGS",
-        `Failed to update autostart: ${error instanceof Error ? error.message : String(error)}`,
+      toastSuccess(
+        t(confirmedEnabled ? "toast.settings.autostartOn" : "toast.settings.autostartOff"),
+        undefined,
+        { id: "settings-autostart" },
       );
+    } catch (error) {
+      void logError("SETTINGS", `Failed to update autostart: ${errorMessage(error)}`);
+      toastError(t("toast.settings.autostartFailed"), errorMessage(error), {
+        id: "settings-autostart",
+      });
     } finally {
       setAutostartPending(false);
     }
@@ -301,11 +396,12 @@ export function SettingsTab() {
       setAppDataDir(dir);
       await openPath(dir);
       void logInfo("SETTINGS", `Opened app data directory: ${dir}`);
+      toastSuccess(t("toast.settings.openAppData"), dir, { id: "settings-appDataDir" });
     } catch (error) {
-      void logError(
-        "SETTINGS",
-        `Failed to open app data directory: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      void logError("SETTINGS", `Failed to open app data directory: ${errorMessage(error)}`);
+      toastError(t("toast.settings.openAppDataFailed"), errorMessage(error), {
+        id: "settings-appDataDir",
+      });
     }
   };
 
@@ -419,6 +515,19 @@ export function SettingsTab() {
             />
           }
         />
+        <FormRow
+          label={t("settings.callDiarization.title")}
+          description={t("settings.callDiarization.desc")}
+          control={
+            <Toggle
+              checked={settings.callSpeakerDiarization}
+              ariaLabel={t("settings.callDiarization.title")}
+              onChange={(callSpeakerDiarization) => {
+                void update({ callSpeakerDiarization });
+              }}
+            />
+          }
+        />
       </FormSection>
 
       <FormSection title={t("settings.hotkey.title")}>
@@ -428,10 +537,7 @@ export function SettingsTab() {
           control={
             <DictationHotkeyControl
               settings={settings}
-              onSettingsChange={(latestSettings) => {
-                settingsRef.current = latestSettings;
-                setSettings(latestSettings);
-              }}
+              onSettingsChange={handleHotkeySettingsChange}
             />
           }
         />
@@ -442,10 +548,7 @@ export function SettingsTab() {
             <DictationHotkeyControl
               target="dictationCleanup"
               settings={settings}
-              onSettingsChange={(latestSettings) => {
-                settingsRef.current = latestSettings;
-                setSettings(latestSettings);
-              }}
+              onSettingsChange={handleHotkeySettingsChange}
             />
           }
         />
@@ -483,55 +586,62 @@ export function SettingsTab() {
         }}
       />
 
-      <FormSection title={t("settings.widgetSize.title")}>
-        <FormRow
-          label={t("settings.widgetSize.title")}
-          description={
-            settings.widgetPresentation === "island"
-              ? t("settings.widgetSize.islandDisabled")
-              : undefined
-          }
-          control={
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(0, 1fr) 48px",
-                alignItems: "center",
-                gap: 10,
-                width: "100%",
-              }}
-            >
-              <Slider
-                min={WIDGET_SCALE_MIN}
-                max={WIDGET_SCALE_MAX}
-                step={WIDGET_SCALE_STEP}
-                value={widgetScale}
-                disabled={settings.widgetPresentation === "island"}
-                onChange={(value) => {
-                  void update({ widgetScale: normalizeWidgetScale(value) });
-                }}
-                ariaLabel={t("settings.widgetSize.aria")}
-              />
+      {settings.widgetPresentation === "pill" && (
+        <FormSection title={t("settings.widgetSize.title")}>
+          <FormRow
+            label={t("settings.widgetSize.title")}
+            control={
               <div
                 style={{
-                  height: 36,
-                  borderRadius: "var(--radius-control)",
-                  background: "var(--control-track)",
-                  color: "var(--label)",
-                  display: "flex",
+                  display: "grid",
+                  gridTemplateColumns: "minmax(0, 1fr) 48px",
                   alignItems: "center",
-                  justifyContent: "center",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  fontVariantNumeric: "tabular-nums",
+                  gap: 10,
+                  // The row's control cell is shrink-to-fit, so a percentage
+                  // width collapses the track to nothing. A fixed basis keeps
+                  // the slider usable at the default window and still shrinks
+                  // inside narrow windows through max-width.
+                  width: 320,
+                  maxWidth: "100%",
+                  minWidth: 0,
                 }}
               >
-                {formatWidgetScalePercent(widgetScale)}
+                <Slider
+                  min={WIDGET_SCALE_MIN}
+                  max={WIDGET_SCALE_MAX}
+                  step={WIDGET_SCALE_STEP}
+                  value={widgetScale}
+                  onChange={(value) => {
+                    void update({ widgetScale: normalizeWidgetScale(value) }, { success: null });
+                  }}
+                  onCommit={() => {
+                    toastSuccess(t("toast.settings.widgetScale"), undefined, {
+                      id: "settings-widgetScale",
+                    });
+                  }}
+                  ariaLabel={t("settings.widgetSize.aria")}
+                />
+                <div
+                  style={{
+                    height: 36,
+                    borderRadius: "var(--radius-control)",
+                    background: "var(--control-track)",
+                    color: "var(--label)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {formatWidgetScalePercent(widgetScale)}
+                </div>
               </div>
-            </div>
-          }
-        />
-      </FormSection>
+            }
+          />
+        </FormSection>
+      )}
 
       <FormSection title={t("settings.autostart.title")}>
         <FormRow
@@ -629,7 +739,7 @@ export function SettingsTab() {
       <FormSection title={t("settings.support.title")}>
         <FormRow
           label={t("settings.support.title")}
-          description={supportFeedback || undefined}
+          description={SUPPORT_EMAIL}
           control={
             <Button
               onClick={() => {
@@ -641,6 +751,14 @@ export function SettingsTab() {
               {t("settings.support.button")}
             </Button>
           }
+        />
+      </FormSection>
+
+      <FormSection title={t("settings.about.title")}>
+        <FormRow
+          label={t("settings.about.version")}
+          description={appVersion ? t("settings.about.desc", { version: appVersion }) : undefined}
+          control={<span className="ui-code-inline">{appVersion ? `v${appVersion}` : "—"}</span>}
         />
       </FormSection>
     </div>

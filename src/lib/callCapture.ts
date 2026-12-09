@@ -1,10 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
+import { isStreamingLocalSttModel } from "../windows/widget/services/dictationStreamOverlay";
 import { resolveBatchTranscriptionModel } from "../windows/widget/services/transcriptionModel";
+import { saveAutomaticCallBrief } from "./callBrief";
 import {
   type FileTranscriptionProgress,
   type FileTranscriptionResult,
   type FileTranscriptionStatus,
+  getFileTranscriptionPercent,
   toFileTranscriptionErrorMessage,
   transcribeFileOnly,
   transcribeFilePathOnly,
@@ -19,11 +22,50 @@ import {
   addHistoryEntry,
   getHistory,
   type HistoryEntry,
+  isLocalSttEndpoint,
   type SpeakerTranscriptSegment,
   updateHistoryEntry,
 } from "./store";
 
 const callInterruptedMessage = (): string => tn("callCapture.interrupted");
+
+/**
+ * Live call preview needs a streaming model. When the user selected the
+ * streaming Nemotron and a stronger batch Russian model is installed, use the
+ * batch model for the authoritative call transcript while Nemotron keeps the
+ * realtime preview. The same model already powers ordinary dictation, so this
+ * never downloads anything or changes the saved choice.
+ */
+const CALL_FINAL_BATCH_MODELS = [
+  { catalogId: "gigaam-v3-e2e-rnnt", model: "ai-sage/GigaAM-v3" },
+  { catalogId: "whisper-large-v3-turbo", model: "whisper-large-v3-turbo" },
+] as const;
+
+export function resolveCallFinalSettings(settings: AppSettings): AppSettings {
+  if (!isLocalSttEndpoint(settings.whisperEndpoint || "")) {
+    return settings;
+  }
+  if (!isStreamingLocalSttModel(settings.whisperModel)) {
+    return settings;
+  }
+  if ((settings.language || "").trim().toLowerCase() !== "ru") {
+    return settings;
+  }
+
+  const installed = settings.localModels || {};
+  const candidate = CALL_FINAL_BATCH_MODELS.find(
+    (model) => installed[model.catalogId]?.status === "downloaded",
+  );
+  if (!candidate) {
+    return settings;
+  }
+
+  void logInfo(
+    "CALL_CAPTURE",
+    `Using ${candidate.model} for the final call transcript; live preview keeps ${settings.whisperModel}`,
+  );
+  return { ...settings, whisperModel: candidate.model };
+}
 
 export type CaptureTargetKind = "systemOutput" | "process" | "window";
 export type CallCaptureStatus = "starting" | "recording" | "stopped" | "failed";
@@ -336,7 +378,9 @@ export async function saveFailedCallCaptureEntry({
 }
 
 function callTrackTitle(track: CallCaptureTrack): string {
-  return track.kind === "mic" ? tn("callCapture.speakerYou") : tn("callCapture.speakerCall");
+  return track.kind === "mic"
+    ? tn("callCapture.speakerYou")
+    : tn("callCapture.speakerGuestN", { index: 1 });
 }
 
 function formatTrackTranscript(track: CallCaptureTrack, text: string): string {
@@ -483,6 +527,9 @@ async function buildCallCaptureHistoryEntry(
     if (left.kind === right.kind) return 0;
     return left.kind === "mic" ? -1 : 1;
   });
+  // Prefer the installed Russian batch model for the authoritative transcript
+  // while the streaming model remains responsible for the live preview.
+  const transcriptionSettings = resolveCallFinalSettings(settings);
 
   const parts: string[] = [];
   const speakerSegments: NonNullable<HistoryEntry["segments"]> = [];
@@ -495,40 +542,175 @@ async function buildCallCaptureHistoryEntry(
 
   const failedTracks: string[] = [];
 
-  if (micFile) {
-    try {
-      const micResult = await transcribeFileOnly({
-        file: micFile,
-        settings,
-        onStatus,
-      });
-      micPlainPart = `${tn("callCapture.speakerYou")}:\n${micResult.text.trim()}`;
-    } catch (error) {
-      const message = toFileTranscriptionErrorMessage(error, { settings });
-      failedTracks.push(`${tn("callCapture.trackMic")}: ${message}`);
-      void logError("CALL_CAPTURE", `Mic track transcription failed: ${errorMessage(error)}`);
-    }
-  }
+  type TrackJob = { kind: "micFile"; file: File } | { kind: "track"; track: CallCaptureTrack };
+  type TrackOutcome =
+    | { kind: "plainMic"; text: string }
+    | { kind: "plainSystem"; text: string }
+    | { kind: "diarized"; result: FileTranscriptionResult }
+    | {
+        kind: "failure";
+        label: string;
+        message: string;
+        diarizationRequired: boolean;
+      };
 
-  for (const track of orderedTracks.filter((track) => !(track.kind === "mic" && micFile))) {
+  const jobs: TrackJob[] = [];
+  if (micFile) {
+    jobs.push({ kind: "micFile", file: micFile });
+  }
+  for (const track of orderedTracks) {
+    if (track.kind === "mic" && micFile) {
+      continue;
+    }
     if (track.kind === "mic") {
       micPathTrack = track;
     }
+    jobs.push({ kind: "track", track });
+  }
 
-    const shouldDiarizeSystemTrack =
-      track.kind === "system" && settings.fileSpeakerDiarization === true;
+  // The mic and system tracks are independent files. Transcribing them in
+  // parallel roughly halves call finalization time; the runtime now keeps a
+  // small model pool so concurrent streams do not collide. Progress is
+  // forwarded only when the overall measured percentage moves forward.
+  let highestProgressPercent = 0;
+  const reportProgress = (progress: FileTranscriptionProgress): void => {
+    const percent = getFileTranscriptionPercent(progress.status, progress);
+    if (percent < highestProgressPercent) {
+      return;
+    }
+    highestProgressPercent = percent;
+    onProgress?.(progress);
+  };
 
-    try {
-      const result = await transcribeFilePathOnly({
-        filePath: track.path,
-        settings,
-        onStatus,
-        onProgress,
-        speakerDiarization: shouldDiarizeSystemTrack,
-      });
+  const outcomes = await Promise.all(
+    jobs.map(async (job): Promise<TrackOutcome> => {
+      if (job.kind === "micFile") {
+        try {
+          const micResult = await transcribeFileOnly({
+            file: job.file,
+            settings: transcriptionSettings,
+            onStatus,
+          });
+          return {
+            kind: "plainMic",
+            text: `${tn("callCapture.speakerYou")}:\n${micResult.text.trim()}`,
+          };
+        } catch (error) {
+          const message = toFileTranscriptionErrorMessage(error, {
+            settings: transcriptionSettings,
+          });
+          void logError("CALL_CAPTURE", `Mic track transcription failed: ${errorMessage(error)}`);
+          return {
+            kind: "failure",
+            label: tn("callCapture.trackMic"),
+            message,
+            diarizationRequired: false,
+          };
+        }
+      }
 
+      const track = job.track;
+      const shouldDiarizeSystemTrack =
+        track.kind === "system" && settings.callSpeakerDiarization === true;
+      const startedAtMs = Date.now();
+
+      try {
+        const result = await transcribeFilePathOnly({
+          filePath: track.path,
+          settings: transcriptionSettings,
+          onStatus,
+          onProgress: reportProgress,
+          speakerDiarization: shouldDiarizeSystemTrack,
+        });
+
+        if (shouldDiarizeSystemTrack && result.segments?.length) {
+          void logInfo(
+            "CALL_CAPTURE",
+            `Transcribed ${track.kind} track in ${Date.now() - startedAtMs}ms with diarization`,
+          );
+          return { kind: "diarized", result };
+        }
+
+        let plainText = result.text;
+        if (shouldDiarizeSystemTrack) {
+          // Diarization is an enhancement, not a prerequisite: a missing or
+          // unsupported local component must still leave a complete transcript.
+          void logInfo(
+            "CALL_CAPTURE",
+            "System track diarization returned no segments; retrying plain transcription.",
+          );
+          const plain = await transcribeFilePathOnly({
+            filePath: track.path,
+            settings: transcriptionSettings,
+            onStatus,
+            onProgress: reportProgress,
+            speakerDiarization: false,
+          });
+          plainText = plain.text;
+        }
+
+        void logInfo(
+          "CALL_CAPTURE",
+          `Transcribed ${track.kind} track in ${Date.now() - startedAtMs}ms`,
+        );
+        return track.kind === "mic"
+          ? { kind: "plainMic", text: formatTrackTranscript(track, plainText) }
+          : { kind: "plainSystem", text: formatTrackTranscript(track, plainText) };
+      } catch (error) {
+        if (shouldDiarizeSystemTrack) {
+          void logError(
+            "CALL_CAPTURE",
+            `System track diarization failed; retrying without speaker labels: ${errorMessage(error)}`,
+          );
+          try {
+            const plain = await transcribeFilePathOnly({
+              filePath: track.path,
+              settings: transcriptionSettings,
+              onStatus,
+              onProgress: reportProgress,
+              speakerDiarization: false,
+            });
+            return {
+              kind: "plainSystem",
+              text: formatTrackTranscript(track, plain.text),
+            };
+          } catch (fallbackError) {
+            void logError(
+              "CALL_CAPTURE",
+              `System track plain fallback failed: ${errorMessage(fallbackError)}`,
+            );
+          }
+        }
+
+        const message = toFileTranscriptionErrorMessage(error, {
+          settings: transcriptionSettings,
+        });
+        void logError(
+          "CALL_CAPTURE",
+          `${track.kind} track transcription failed: ${errorMessage(error)}`,
+        );
+        return {
+          kind: "failure",
+          label: callTrackTitle(track).toLowerCase(),
+          message,
+          diarizationRequired: shouldDiarizeSystemTrack,
+        };
+      }
+    }),
+  );
+
+  for (const outcome of outcomes) {
+    if (outcome.kind === "plainMic") {
+      micPlainPart = outcome.text;
+      continue;
+    }
+    if (outcome.kind === "plainSystem") {
+      parts.push(outcome.text);
+      continue;
+    }
+    if (outcome.kind === "diarized") {
       const speakerText = addSpeakerResultToHistoryDraft(
-        result,
+        outcome.result,
         speakersById,
         speakerSegments,
         "system",
@@ -536,35 +718,21 @@ async function buildCallCaptureHistoryEntry(
       if (speakerText) {
         mode = "speakers";
         parts.push(speakerText);
-        continue;
       }
-
-      if (shouldDiarizeSystemTrack) {
-        throw new Error(tn("callCapture.errDiarizationNoSegments"));
-      }
-
-      if (track.kind === "mic") {
-        micPlainPart = formatTrackTranscript(track, result.text);
-      } else {
-        parts.push(formatTrackTranscript(track, result.text));
-      }
-    } catch (error) {
-      const message = toFileTranscriptionErrorMessage(error, { settings });
-      failedTracks.push(`${callTrackTitle(track).toLowerCase()}: ${message}`);
-      requiredSystemDiarizationFailed = requiredSystemDiarizationFailed || shouldDiarizeSystemTrack;
-      void logError(
-        "CALL_CAPTURE",
-        `${track.kind} track transcription failed: ${errorMessage(error)}`,
-      );
+      continue;
     }
+
+    failedTracks.push(`${outcome.label}: ${outcome.message}`);
+    requiredSystemDiarizationFailed =
+      requiredSystemDiarizationFailed || outcome.diarizationRequired;
   }
 
   if (requiredSystemDiarizationFailed) {
-    if (micPathTrack && settings.fileSpeakerDiarization === true) {
+    if (micPathTrack && settings.callSpeakerDiarization === true) {
       try {
         const micSpeakerResult = await transcribeFilePathOnly({
           filePath: micPathTrack.path,
-          settings,
+          settings: transcriptionSettings,
           onStatus,
           onProgress,
           speakerDiarization: true,
@@ -587,7 +755,9 @@ async function buildCallCaptureHistoryEntry(
           );
         }
       } catch (error) {
-        const message = toFileTranscriptionErrorMessage(error, { settings });
+        const message = toFileTranscriptionErrorMessage(error, {
+          settings: transcriptionSettings,
+        });
         failedTracks.push(`${tn("callCapture.trackMic")}: ${message}`);
         void logError(
           "CALL_CAPTURE",
@@ -660,7 +830,7 @@ async function buildCallCaptureHistoryEntry(
       })),
     },
     {
-      sttModel: resolveBatchTranscriptionModel(settings),
+      sttModel: resolveBatchTranscriptionModel(transcriptionSettings),
       processingTime: startedAt ? Date.now() - startedAt : undefined,
     },
   );
@@ -672,9 +842,16 @@ export async function transcribeCallCaptureSession(
   params: TranscribeCallCaptureSessionParams,
 ): Promise<HistoryEntry> {
   const id = params.entryId || params.baseEntry?.id || crypto.randomUUID();
-  const timestamp = params.baseEntry?.timestamp || new Date().toISOString();
+  const timestamp = params.baseEntry?.timestamp || params.session.startedAt;
   const duration = params.startedAt
-    ? Math.max(0, Math.round((Date.now() - params.startedAt) / 1000))
+    ? Math.max(
+        0,
+        Math.round(
+          ((params.session.endedAt ? Date.parse(params.session.endedAt) : Date.now()) -
+            params.startedAt) /
+            1000,
+        ),
+      )
     : params.baseEntry?.duration || 0;
 
   // Show the call as a live "processing" row (with a stop button) while its
@@ -711,6 +888,14 @@ export async function transcribeCallCaptureSession(
   const handle = await beginProcessing(baseEntry, entryAlreadyPersisted ? "update" : "add");
   params.onStarted?.(id);
 
+  const finalizationStartedAt = Date.now();
+  void logInfo(
+    "CALL_CAPTURE",
+    `Finalizing call session=${params.session.id}, tracks=${params.session.tracks
+      .map((track) => track.kind)
+      .join("+")}, diarization=${params.settings.callSpeakerDiarization === true}`,
+  );
+
   try {
     const built = await buildCallCaptureHistoryEntry(params, {
       id,
@@ -727,6 +912,11 @@ export async function transcribeCallCaptureSession(
     }
 
     await finishProcessing(built);
+    void saveAutomaticCallBrief(built, params.settings);
+    void logInfo(
+      "CALL_CAPTURE",
+      `Call finalization completed in ${Date.now() - finalizationStartedAt}ms, chars=${built.cleaned.length}, mode=${built.mode}`,
+    );
     return built;
   } catch (error) {
     if (handle.isCancelled()) {
@@ -735,7 +925,10 @@ export async function transcribeCallCaptureSession(
       return interrupted;
     }
 
-    void logError("CALL_CAPTURE", `Call transcription failed: ${errorMessage(error)}`);
+    void logError(
+      "CALL_CAPTURE",
+      `Call transcription failed after ${Date.now() - finalizationStartedAt}ms: ${errorMessage(error)}`,
+    );
     const failed: HistoryEntry = {
       ...baseEntry,
       status: "failed",
@@ -804,6 +997,7 @@ export async function retryCallCaptureHistoryEntry(
     }
 
     await finishProcessing(updatedEntry);
+    void saveAutomaticCallBrief(updatedEntry, settings);
     return updatedEntry;
   } catch (error) {
     if (handle.isCancelled()) {

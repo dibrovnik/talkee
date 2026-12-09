@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { type ReactElement, type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import { IconAlertCircle, IconCheck, IconKeyboard, IconMicrophone, IconVolume } from "../lib/icons";
 import { logError, logInfo } from "../lib/logger";
@@ -17,6 +17,7 @@ import { getSettings } from "../lib/store";
 import { scaleWidgetDimension } from "../lib/widgetScale";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { toastError, toastInfo, toastSuccess } from "../ui/toast";
 import { widgetStackHeight, widgetStackWidth } from "../windows/widget/widgetConstants";
 import { OnboardingShell } from "./onboarding/OnboardingShell";
 
@@ -124,6 +125,13 @@ export function PermissionScreen({
   const [accessibilityRestartSuggested, setAccessibilityRestartSuggested] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [restartError, setRestartError] = useState<string | null>(null);
+  const accStatusRef = useRef<PermissionStatus>("unknown");
+  const accGrantedToastShownRef = useRef(false);
+
+  useEffect(() => {
+    accStatusRef.current = accStatus;
+    if (accStatus !== "granted") accGrantedToastShownRef.current = false;
+  }, [accStatus]);
 
   const refreshAccessibilityStatus = useCallback(async () => {
     const nextStatus = await checkAccessibilityPermission();
@@ -131,6 +139,12 @@ export function PermissionScreen({
     if (nextStatus === "granted") {
       setAccessibilityRestartSuggested(false);
       setRestartError(null);
+      if (accStatusRef.current === "prompting" && !accGrantedToastShownRef.current) {
+        accGrantedToastShownRef.current = true;
+        toastSuccess(t("toast.permission.accessibilityGranted"), undefined, {
+          id: "permission-accessibility",
+        });
+      }
     }
 
     setAccStatus((current) => {
@@ -202,6 +216,11 @@ export function PermissionScreen({
     setMicStatus("prompting");
     const granted = await requestMicrophonePermission();
     setMicStatus(granted ? "granted" : "denied");
+    if (granted) {
+      toastSuccess(t("toast.permission.micGranted"), undefined, { id: "permission-mic" });
+    } else {
+      toastError(t("toast.permission.micDenied"), undefined, { id: "permission-mic" });
+    }
   };
 
   const handleAccessibilityRequest = async () => {
@@ -227,6 +246,9 @@ export function PermissionScreen({
         `Failed to open accessibility settings: ${e instanceof Error ? e.message : String(e)}`,
       );
       setAccStatus("denied");
+      toastError(t("toast.permission.accessibilityFailed"), undefined, {
+        id: "permission-accessibility",
+      });
     }
   };
 
@@ -243,6 +265,7 @@ export function PermissionScreen({
       const message = error instanceof Error ? error.message : String(error);
       void logError("PERMISSIONS", `Failed to restart Talkee: ${message}`);
       setRestartError(t("permission.hint.restartFailed"));
+      toastError(t("toast.permission.restartFailed"), message, { id: "permission-restart" });
       setRestarting(false);
     }
   };
@@ -257,8 +280,16 @@ export function PermissionScreen({
     try {
       await requestSystemAudioPermission();
       setSystemAudioStatus("granted");
-    } catch {
+      toastSuccess(t("toast.permission.systemAudioGranted"), undefined, {
+        id: "permission-system-audio",
+      });
+    } catch (error) {
       setSystemAudioStatus("denied");
+      toastError(
+        t("toast.permission.systemAudioDenied"),
+        error instanceof Error ? error.message : undefined,
+        { id: "permission-system-audio" },
+      );
     }
   };
 
@@ -283,6 +314,9 @@ export function PermissionScreen({
       if (requiresAccessibility && accStatus === "prompting" && nextAccStatus !== "granted") {
         setAccessibilityRestartSuggested(true);
       }
+      toastInfo(t("toast.permission.missing"), t("permission.footer.grantToContinue"), {
+        id: "permission-missing",
+      });
       return;
     }
 

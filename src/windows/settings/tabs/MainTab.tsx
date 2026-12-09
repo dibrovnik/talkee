@@ -1,11 +1,23 @@
+import { Collapsible } from "@animate-ui/react/primitives/radix-ui/collapsible";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ReactElement } from "react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   HistoryAudioTrack,
   HistoryAudioTrackPlaceholder,
 } from "../../../components/HistoryAudioTrack";
+import { MarkdownText } from "../../../components/MarkdownText";
 import { type RowActionItem, RowActionsMenu } from "../../../components/RowActionsMenu";
 import { SpeakerNameInput } from "../../../components/SpeakerNameInput";
 import { TranscriptionStatsPanel } from "../../../components/TranscriptionStatsPanel";
@@ -21,7 +33,9 @@ import {
   HISTORY_DELETED_EVENT,
   HISTORY_UPDATED_EVENT,
   PROCESSING_CANCEL_REQUEST_EVENT,
+  PROCESSING_CANCEL_RESULT_EVENT,
   type ProcessingCancelRequestPayload,
+  type ProcessingCancelResultPayload,
   SETTINGS_UPDATED_EVENT,
   WIDGET_RETRY_PROCESSING_EVENT,
   type WidgetRetryProcessingPayload,
@@ -30,6 +44,8 @@ import { type MsgKey, type TFunc, type UiLanguage, useI18n } from "../../../lib/
 import {
   IconAlertCircle,
   IconCheck,
+  IconChevronDown,
+  IconClipboard,
   IconCopy,
   IconListCheck,
   IconMicrophone,
@@ -41,6 +57,7 @@ import {
 import { logError, logInfo } from "../../../lib/logger";
 import { cancelProcessing } from "../../../lib/processingControl";
 import {
+  addHistoryEntry,
   clearHistory,
   DEFAULT_HOTKEY,
   deleteHistoryEntry,
@@ -58,8 +75,11 @@ import {
 import { isSummaryAvailable } from "../../../lib/summarize";
 import { formatDurationMs } from "../../../lib/utils";
 import { Button } from "../../../ui/Button";
+import { Dialog } from "../../../ui/Dialog";
 import { SegmentedControl } from "../../../ui/SegmentedControl";
+import { SlideConfirm } from "../../../ui/SlideConfirm";
 import { Spinner } from "../../../ui/Spinner";
+import { toast, toastUndo } from "../../../ui/toast";
 import { retryHistoryEntry } from "../../widget/services/transcriptionPipeline";
 import { HistoryTextVariantControl } from "./HistoryTextVariantControl";
 
@@ -169,7 +189,9 @@ function SpeakerHistoryTranscript({
           <div className="ui-transcript__time">{formatTimestamp(segment.start)}</div>
           <div className="ui-transcript__body">
             <div className="ui-transcript__speaker">{segment.speakerLabel}</div>
-            <div className="ui-transcript__text">{segment.text}</div>
+            <div className="ui-transcript__text">
+              <MarkdownText text={segment.text} />
+            </div>
           </div>
         </div>
       ))}
@@ -206,37 +228,65 @@ function ExpandableHistoryText({
   const shouldCollapse = textTooLong || Boolean(speakerSegments) || Boolean(hasSpeakerTranscript);
   const visibleText =
     textTooLong && !expanded ? `${text.slice(0, HISTORY_TEXT_PREVIEW_LIMIT).trimEnd()}...` : text;
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [contentHeight, setContentHeight] = useState<number | null>(null);
+
+  // Animate the available height, not a content panel from zero. The visible
+  // top of the text stays in place while the rest grows underneath it, so an
+  // expansion reads as "the rest of the text appears", not as a retype.
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+
+    const measure = (): void => setContentHeight(content.offsetHeight);
+    measure();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
 
   return (
-    <div className="ui-expandable-text">
-      {expanded && speakerSegments ? (
-        <>
-          {editing && speakers?.length ? (
-            <div className="ui-speaker-list">
-              {speakers.map((speaker) => (
-                <SpeakerNameInput
-                  key={speaker.id}
-                  value={speaker.label}
-                  ariaLabel={t("mainTab.speakerNameAria", {
-                    name: speaker.label,
-                  })}
-                  onCommit={(label) => onSpeakerRename(speaker.id, label)}
-                />
-              ))}
-            </div>
-          ) : null}
-          <SpeakerHistoryTranscript segments={speakerSegments} />
-        </>
-      ) : (
-        <span>{visibleText}</span>
-      )}
-      {loading && <Spinner size={16} label={t("mainTab.processing")} />}
+    <Collapsible.Root
+      open={expanded}
+      onOpenChange={(open) => {
+        if (open !== expanded) onToggle();
+      }}
+    >
+      <div className="ui-history-entry__text-wrap" style={{ height: contentHeight ?? "auto" }}>
+        <div ref={contentRef} className="ui-history-entry__text">
+          {expanded && speakerSegments ? (
+            <>
+              {editing && speakers?.length ? (
+                <div className="ui-speaker-list">
+                  {speakers.map((speaker) => (
+                    <SpeakerNameInput
+                      key={speaker.id}
+                      value={speaker.label}
+                      ariaLabel={t("mainTab.speakerNameAria", {
+                        name: speaker.label,
+                      })}
+                      onCommit={(label) => onSpeakerRename(speaker.id, label)}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              <SpeakerHistoryTranscript segments={speakerSegments} />
+            </>
+          ) : (
+            <MarkdownText text={expanded ? text : visibleText} />
+          )}
+          {expanded && loading && <Spinner size={16} label={t("mainTab.processing")} />}
+        </div>
+      </div>
       {shouldCollapse && (
-        <button type="button" className="ui-disclosure-link" onClick={onToggle}>
+        <Collapsible.Trigger className="ui-history-entry__expand">
           {expanded ? t("mainTab.collapse") : t("mainTab.expand")}
-        </button>
+          <IconChevronDown size={12} stroke={2} />
+        </Collapsible.Trigger>
       )}
-    </div>
+    </Collapsible.Root>
   );
 }
 
@@ -260,6 +310,13 @@ function formatDayLabel(timestamp: string, t: TFunc, lang: UiLanguage): string {
     weekday: "long",
   });
 }
+function formatEntryCount(count: number, lang: UiLanguage, t: TFunc): string {
+  const category = new Intl.PluralRules(lang === "en" ? "en-US" : "ru-RU").select(count);
+  if (category === "one") return t("mainTab.entryCount.one", { count });
+  if (category === "few") return t("mainTab.entryCount.few", { count });
+  return t("mainTab.entryCount.many", { count });
+}
+
 export function MainTab({
   initialHistory = [],
   focusedEntryId = null,
@@ -269,14 +326,20 @@ export function MainTab({
   const [history, setHistory] = useState<HistoryListEntry[]>(() =>
     initialHistory.map(toInitialHistoryListEntry),
   );
+  const [historyLoaded, setHistoryLoaded] = useState(initialHistory.length > 0);
   const [textVariants, setTextVariants] = useState<Map<string, HistoryTextVariant>>(
     () => new Map(),
   );
   const [copied, setCopied] = useState<string | null>(null);
+  const [pasteEntryId, setPasteEntryId] = useState<string | null>(null);
+  const [pasteFeedback, setPasteFeedback] = useState<{ error: boolean; message: string } | null>(
+    null,
+  );
+  const [pasting, setPasting] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [retrySucceededId, setRetrySucceededId] = useState<string | null>(null);
   const [hotkeyLabel, setHotkeyLabel] = useState(formatHotkeyLabel(DEFAULT_HOTKEY));
-  const [isClearArmed, setIsClearArmed] = useState(false);
+  const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
   const [visibleHistoryLimit, setVisibleHistoryLimit] = useState(HISTORY_INITIAL_RENDER_LIMIT);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
@@ -286,7 +349,7 @@ export function MainTab({
   const [activeAudioId, setActiveAudioId] = useState<string | null>(null);
   const [fullEntryCache, setFullEntryCache] = useState<Map<string, HistoryEntry>>(() => new Map());
   const [loadingFullEntryIds, setLoadingFullEntryIds] = useState<Set<string>>(() => new Set());
-  const focusedRowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const focusedRowRefs = useRef<Map<string, HTMLElement>>(new Map());
   const expandedIdsRef = useRef(expandedIds);
   const summaryEntryRef = useRef(summaryEntry);
   const activeAudioIdRef = useRef(activeAudioId);
@@ -365,6 +428,9 @@ export function MainTab({
           "HISTORY",
           `Failed to load history: ${error instanceof Error ? error.message : String(error)}`,
         );
+        toast.error(t("mainTab.historyLoadFailed"));
+      } finally {
+        setHistoryLoaded(true);
       }
     };
 
@@ -372,6 +438,7 @@ export function MainTab({
     void syncHotkeyLabel();
 
     const unlistenHistory = listen<HistoryEntry>(HISTORY_UPDATED_EVENT, ({ payload }) => {
+      setHistoryLoaded(true);
       if (!payload?.id) {
         void loadHistoryIndex();
         return;
@@ -429,13 +496,34 @@ export function MainTab({
       void syncHotkeyLabel(true);
     });
 
-    // Cancel a retry that is running in this (Settings) window.
-    const unlistenCancel = listen<ProcessingCancelRequestPayload>(
-      PROCESSING_CANCEL_REQUEST_EVENT,
+    // The widget owns the real job. When it reports that the job already
+    // finished, restore the authoritative row instead of leaving a stale
+    // "stopping" state over a completed transcript.
+    const unlistenCancelResult = listen<ProcessingCancelResultPayload>(
+      PROCESSING_CANCEL_RESULT_EVENT,
       ({ payload }) => {
-        if (payload?.entryId) {
-          void cancelProcessing(payload.entryId);
+        if (!payload?.entryId || payload.cancelled) {
+          return;
         }
+        void getHistoryEntry(payload.entryId).then((entry) => {
+          if (!entry) {
+            void loadHistoryIndex();
+            return;
+          }
+          const listEntry = toHistoryListEntry(entry);
+          setHistory((current) => {
+            const index = current.findIndex((item) => item.id === listEntry.id);
+            if (index === -1) {
+              return [listEntry, ...current];
+            }
+            const next = [...current];
+            next[index] = listEntry;
+            return next;
+          });
+          setFullEntryCache((current) =>
+            current.has(entry.id) ? addFullEntryToCache(current, entry) : current,
+          );
+        });
       },
     );
 
@@ -444,7 +532,7 @@ export function MainTab({
       unlistenDeleted.then((unlisten) => unlisten());
       unlistenCleared.then((unlisten) => unlisten());
       unlistenSettings.then((unlisten) => unlisten());
-      unlistenCancel.then((unlisten) => unlisten());
+      unlistenCancelResult.then((unlisten) => unlisten());
     };
   }, []);
 
@@ -477,42 +565,80 @@ export function MainTab({
   }, [historyFilter]);
 
   const deleteEntry = async (id: string) => {
-    await deleteHistoryEntry(id);
-    setHistory((h) => h.filter((x) => x.id !== id));
-    setFullEntryCache((current) => {
-      if (!current.has(id)) return current;
-      const next = new Map(current);
-      next.delete(id);
-      return next;
-    });
-    setActiveAudioId((current) => (current?.startsWith(`${id}:`) ? null : current));
-    setEditingSpeakerEntryId((current) => (current === id ? null : current));
-    setSummaryEntry((current) => (current?.id === id ? null : current));
-    await emit(HISTORY_DELETED_EVENT, { id });
+    const listEntry = history.find((entry) => entry.id === id);
+    const restorable =
+      listEntry && !listEntry.hasAudio && !listEntry.hasCallTracks ? await loadFullEntry(id) : null;
+
+    try {
+      await deleteHistoryEntry(id);
+      setHistory((h) => h.filter((x) => x.id !== id));
+      setFullEntryCache((current) => {
+        if (!current.has(id)) return current;
+        const next = new Map(current);
+        next.delete(id);
+        return next;
+      });
+      setActiveAudioId((current) => (current?.startsWith(`${id}:`) ? null : current));
+      setEditingSpeakerEntryId((current) => (current === id ? null : current));
+      setSummaryEntry((current) => (current?.id === id ? null : current));
+      await emit(HISTORY_DELETED_EVENT, { id });
+
+      if (restorable) {
+        toastUndo(t("mainTab.deleted"), async () => {
+          try {
+            await addHistoryEntry(restorable);
+            setHistory((current) => [toHistoryListEntry(restorable), ...current]);
+            setHistoryLoaded(true);
+            await emit(HISTORY_UPDATED_EVENT, restorable);
+            toast.success(t("mainTab.restored"));
+          } catch (error) {
+            toast.error(t("mainTab.restoreFailed"), {
+              description: error instanceof Error ? error.message : String(error),
+            });
+          }
+        });
+      } else {
+        toast.success(t("mainTab.deleted"));
+      }
+    } catch (error) {
+      toast.error(t("mainTab.deleteFailed"), {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
   };
 
   const clearAllHistory = async () => {
-    if (!isClearArmed) {
-      setIsClearArmed(true);
-      setTimeout(() => {
-        setIsClearArmed((current) => (current ? false : current));
-      }, 2500);
-      return;
+    try {
+      await clearHistory();
+      setHistory([]);
+      setFullEntryCache(new Map());
+      setActiveAudioId(null);
+      setSummaryEntry(null);
+      setClearDialogOpen(false);
+      await emit(HISTORY_CLEARED_EVENT);
+      toast.success(t("mainTab.historyCleared"));
+    } catch (error) {
+      toast.error(t("mainTab.clearFailed"), {
+        description: error instanceof Error ? error.message : String(error),
+      });
     }
-
-    await clearHistory();
-    setHistory([]);
-    setFullEntryCache(new Map());
-    setActiveAudioId(null);
-    setSummaryEntry(null);
-    setIsClearArmed(false);
-    await emit(HISTORY_CLEARED_EVENT);
   };
 
   const copyText = async (id: string, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopied(id);
-    setTimeout(() => setCopied((current) => (current === id ? null : current)), 1500);
+    try {
+      try {
+        await writeText(text);
+      } catch {
+        await navigator.clipboard.writeText(text);
+      }
+      setCopied(id);
+      toast.success(t("summary.copied"));
+      setTimeout(() => setCopied((current) => (current === id ? null : current)), 1500);
+    } catch (error) {
+      toast.error(t("mainTab.copyFailed"), {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
   };
 
   const copyEntryText = async (id: string): Promise<void> => {
@@ -520,6 +646,27 @@ export function MainTab({
     const text = entry ? historyVariantText(entry, textVariants.get(id) ?? "cleaned") : "";
     if (!text) return;
     await copyText(id, text);
+  };
+
+  const pasteHistoryEntry = async (): Promise<void> => {
+    if (!pasteEntryId || pasting) return;
+    setPasting(true);
+    setPasteFeedback(null);
+    try {
+      const entry = await getHistoryEntry(pasteEntryId);
+      const text = entry && historyVariantText(entry, textVariants.get(entry.id) ?? "cleaned");
+      if (!text?.trim()) throw new Error(t("summary.empty.noText"));
+      await invoke("paste_history_text", { text });
+      setPasteEntryId(null);
+      setPasteFeedback(null);
+      toast.success(t("widget.pasted"));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setPasteFeedback({ error: true, message });
+      toast.error(t("mainTab.pasteFailed"), { description: message });
+    } finally {
+      setPasting(false);
+    }
   };
 
   const editEntry = async (id: string): Promise<void> => {
@@ -661,31 +808,14 @@ export function MainTab({
   };
 
   const cancelEntry = async (id: string): Promise<void> => {
-    // Flip the row instantly so the stop button changes on the first click — the
-    // authoritative interrupted state is persisted by cancelProcessing.
-    setHistory((current) =>
-      current.map((item) =>
-        item.id === id && item.status === "processing"
-          ? {
-              ...item,
-              status: "interrupted",
-              errorMessage: t("mainTab.processingStopped"),
-            }
-          : item,
-      ),
-    );
-    setFullEntryCache((current) => {
-      const cached = current.get(id);
-      if (cached?.status !== "processing") return current;
-      return addFullEntryToCache(current, {
-        ...cached,
-        status: "interrupted",
-        errorMessage: t("mainTab.processingStopped"),
-      });
-    });
-
-    // Broadcast a stop request: the widget cancels fresh recordings, this window
-    // cancels in-window retries. Whichever process owns the job aborts it.
+    // A retry may run in this window. Cancel it locally first; only ask the
+    // widget when nothing was running here. The owner persists "interrupted"
+    // only for a real in-flight job, and reports back so a stale row can be
+    // refreshed instead of overwriting a completed transcript.
+    const cancelledLocally = await cancelProcessing(id);
+    if (cancelledLocally) {
+      return;
+    }
     await emit<ProcessingCancelRequestPayload>(PROCESSING_CANCEL_REQUEST_EVENT, {
       entryId: id,
     });
@@ -732,40 +862,43 @@ export function MainTab({
     <div className="ui-tab">
       <div className="ui-page-header">
         <div className="ui-page-header__title">{t("mainTab.page.title")}</div>
-        <div className="ui-page-header__desc">
-          {t("mainTab.page.desc", { hotkey: hotkeyLabel })}
-        </div>
       </div>
 
       <TranscriptionStatsPanel />
 
-      <section className="ui-history">
+      <section className="ui-history" aria-busy={!historyLoaded}>
         <div className="ui-history__header">
           <div>
             <h2 className="ui-history__title">{t("mainTab.historyTitle")}</h2>
-            <div className="ui-history__desc">
-              {history.length > 0
-                ? t("mainTab.historyDescFilled")
-                : t("mainTab.historyDescEmpty", { hotkey: hotkeyLabel })}
-            </div>
           </div>
-
-          {history.length > 0 && (
-            <Button
-              variant={isClearArmed ? "destructive" : "default"}
-              title={isClearArmed ? t("mainTab.clearAllConfirmTitle") : t("mainTab.clearAllTitle")}
-              onClick={() => {
-                void clearAllHistory();
-              }}
-            >
-              <IconTrash size={12} stroke={2} />
-              {isClearArmed ? t("mainTab.confirm") : t("mainTab.clear")}
-            </Button>
-          )}
+          <div className="ui-history__header-actions">
+            {history.length > 0 && (
+              <Dialog
+                trigger={
+                  <Button>
+                    <IconTrash size={12} stroke={2} />
+                    {t("mainTab.clear")}
+                  </Button>
+                }
+                focusClose
+                open={clearDialogOpen}
+                onOpenChange={setClearDialogOpen}
+                title={t("mainTab.clearAllTitle")}
+                description={t("mainTab.clearAllConfirmTitle")}
+              >
+                <SlideConfirm
+                  label={t("mainTab.slideToClear")}
+                  confirmedLabel={t("mainTab.cleared")}
+                  destructive
+                  onConfirm={() => void clearAllHistory()}
+                />
+              </Dialog>
+            )}
+          </div>
         </div>
 
         {history.length > 0 && (
-          <div className="ui-history__filters">
+          <div className="ui-history__toolbar">
             <SegmentedControl
               value={historyFilter}
               ariaLabel={t("mainTab.historyTitle")}
@@ -775,14 +908,27 @@ export function MainTab({
               }))}
               onChange={setHistoryFilter}
             />
+            <span className="ui-history__count">
+              {formatEntryCount(filteredHistory.length, lang, t)}
+            </span>
           </div>
         )}
 
         <div className="ui-history__body">
-          {history.length === 0 ? (
+          {!historyLoaded ? (
+            <div className="ui-history-skeleton" aria-hidden="true">
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="ui-history-skeleton__row">
+                  <div className="ui-skeleton ui-skeleton--meta" />
+                  <div className="ui-skeleton ui-skeleton--line" />
+                  <div className="ui-skeleton ui-skeleton--line is-short" />
+                </div>
+              ))}
+            </div>
+          ) : history.length === 0 ? (
             <div className="ui-empty-state">
               <div className="ui-empty-state__badge" aria-hidden="true">
-                <IconMicrophone size={24} weight="regular" />
+                <IconMicrophone size={22} weight="regular" />
               </div>
               <div className="ui-empty-state__title">{t("mainTab.emptyTitle")}</div>
               <p className="ui-empty-state__hint">
@@ -807,269 +953,351 @@ export function MainTab({
                   }
                 >
                   <div className="ui-history__day">{group.label}</div>
-                  <table className="b-table">
-                    <thead>
-                      <tr>
-                        <th style={{ width: 108 }}>{t("mainTab.colTime")}</th>
-                        <th style={{ paddingLeft: 8 }}>{t("mainTab.colText")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {group.items.map((item, index) => {
-                        const source = getHistorySource(item);
-                        const fullEntry = fullEntryCache.get(item.id);
-                        const isExpanded = expandedIds.has(item.id);
-                        const isLoadingFullEntry = loadingFullEntryIds.has(item.id);
-                        const textVariant = textVariants.get(item.id) ?? "cleaned";
-                        const displayText =
-                          isExpanded && fullEntry
-                            ? historyVariantText(fullEntry, textVariant)
-                            : item.textPreview;
-                        const displayTextLength =
-                          isExpanded && fullEntry
-                            ? historyVariantText(fullEntry, textVariant).length
-                            : item.textLength;
+                  <div className="ui-history__list">
+                    {group.items.map((item) => {
+                      const source = getHistorySource(item);
+                      const fullEntry = fullEntryCache.get(item.id);
+                      const isExpanded = expandedIds.has(item.id);
+                      const isLoadingFullEntry = loadingFullEntryIds.has(item.id);
+                      const textVariant = textVariants.get(item.id) ?? "cleaned";
+                      const displayText =
+                        isExpanded && fullEntry
+                          ? historyVariantText(fullEntry, textVariant)
+                          : item.textPreview;
+                      const displayTextLength =
+                        isExpanded && fullEntry
+                          ? historyVariantText(fullEntry, textVariant).length
+                          : item.textLength;
+                      const isBusy = item.status === "recording" || item.status === "processing";
+                      const isFailed = item.status === "failed" || item.status === "interrupted";
+                      const timeLabel = new Date(item.timestamp).toLocaleTimeString("ru-RU", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      });
 
-                        return (
-                          <tr
-                            key={item.id}
-                            ref={(element) => {
-                              if (element) {
-                                focusedRowRefs.current.set(item.id, element);
-                              } else {
-                                focusedRowRefs.current.delete(item.id);
-                              }
-                            }}
-                            className={
-                              focusedEntryId === item.id ? "b-table__row--focused" : undefined
+                      return (
+                        <article
+                          key={item.id}
+                          ref={(element) => {
+                            if (element) {
+                              focusedRowRefs.current.set(item.id, element);
+                            } else {
+                              focusedRowRefs.current.delete(item.id);
                             }
-                            style={{
-                              borderBottom:
-                                index < group.items.length - 1
-                                  ? "1px solid var(--table-row-border)"
-                                  : "none",
-                            }}
-                            onDoubleClick={() => {
+                          }}
+                          className={[
+                            "ui-history-entry",
+                            focusedEntryId === item.id ? "ui-history-entry--focused" : "",
+                            isBusy ? "ui-history-entry--processing" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          onDoubleClick={(event) => {
+                            if (
+                              event.target instanceof Element &&
+                              !event.target.closest(".ui-call-brief, button, a")
+                            ) {
                               void copyEntryText(item.id);
-                            }}
-                          >
-                            <td className="ui-history__time-cell">
-                              <div className="ui-history__time">
-                                <span>
-                                  {new Date(item.timestamp).toLocaleTimeString("ru-RU", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
+                            }
+                          }}
+                        >
+                          <div className="ui-history-entry__meta">
+                            <time dateTime={item.timestamp}>{timeLabel}</time>
+                            {item.duration > 0 && (
+                              <>
+                                <span className="ui-history-entry__sep" aria-hidden="true" />
+                                <span>{formatDurationMs(item.duration * 1000, lang)}</span>
+                              </>
+                            )}
+                            {historyFilter === "all" && (
+                              <>
+                                <span className="ui-history-entry__sep" aria-hidden="true" />
+                                <span className="ui-history-entry__source">
+                                  {t(sourceLabelKey(source))}
                                 </span>
-                                {item.processingTime != null && (
-                                  <span className="ui-history__time-meta">
-                                    {formatDurationMs(item.processingTime, lang)}
-                                  </span>
-                                )}
-                                {historyFilter === "all" && (
-                                  <span className="ui-history__source">
-                                    {t(sourceLabelKey(source))}
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="ui-history__text-cell">
-                              <div className="ui-history__row">
-                                <div className="ui-history__content">
-                                  {item.status === "recording" || item.status === "processing" ? (
-                                    <>
-                                      {displayText ? (
-                                        <ExpandableHistoryText
-                                          text={displayText}
-                                          textLength={displayTextLength}
-                                          hasSpeakerTranscript={false}
-                                          expanded={isExpanded}
-                                          editing={false}
-                                          loading={false}
-                                          onSpeakerRename={() => {}}
-                                          onToggle={() => toggleExpanded(item.id)}
-                                        />
-                                      ) : null}
-                                      {item.errorMessage ? (
-                                        <div className="ui-history__error-text">
-                                          {item.errorMessage}
-                                        </div>
-                                      ) : null}
-                                    </>
-                                  ) : item.status === "failed" || item.status === "interrupted" ? (
-                                    <>
-                                      <div className="ui-status-pill">
-                                        <IconAlertCircle size={13} stroke={2} />
-                                        <span>
-                                          {item.status === "interrupted"
-                                            ? t("mainTab.statusInterrupted")
-                                            : t("mainTab.statusFailed")}
-                                        </span>
-                                      </div>
-                                      <div className="ui-history__error-text">
-                                        {item.errorMessage || t("mainTab.audioSavedLocally")}
-                                      </div>
-                                    </>
-                                  ) : (
-                                    <ExpandableHistoryText
-                                      text={displayText}
-                                      textLength={displayTextLength}
-                                      hasSpeakerTranscript={item.mode === "speakers"}
-                                      speakers={fullEntry?.speakers}
-                                      segments={isExpanded ? fullEntry?.segments : undefined}
-                                      expanded={isExpanded}
-                                      editing={editingSpeakerEntryId === item.id}
-                                      loading={isExpanded && isLoadingFullEntry && !fullEntry}
-                                      onSpeakerRename={(speakerId, label) => {
-                                        if (fullEntry) {
-                                          return renameSpeaker(fullEntry, speakerId, label);
-                                        }
-                                      }}
-                                      onToggle={() => toggleExpanded(item.id)}
-                                    />
-                                  )}
-                                  {isExpanded &&
-                                    fullEntry &&
-                                    source === "voice" &&
-                                    historyTextVariants(fullEntry).length > 0 && (
-                                      <HistoryTextVariantControl
-                                        entry={fullEntry}
-                                        value={textVariant}
-                                        onChange={(value) =>
-                                          setTextVariants((current) =>
-                                            new Map(current).set(item.id, value),
-                                          )
-                                        }
-                                      />
+                              </>
+                            )}
+                            {isBusy && (
+                              <span className="ui-history-entry__status">
+                                <Spinner size={11} label={t("mainTab.processing")} />
+                                {t("mainTab.processing")}
+                              </span>
+                            )}
+                            {isFailed && (
+                              <span className="ui-history-entry__status ui-history-entry__status--error">
+                                <IconAlertCircle size={12} stroke={2} aria-hidden="true" />
+                                {item.status === "interrupted"
+                                  ? t("mainTab.statusInterrupted")
+                                  : t("mainTab.statusFailed")}
+                              </span>
+                            )}
+                            <div className="ui-history-entry__actions">
+                              {source === "voice" &&
+                                item.textLength > 0 &&
+                                (item.status === "completed" || !item.status) && (
+                                  <Button
+                                    className="ui-icon-button"
+                                    title={
+                                      copied === item.id ? t("mainTab.success") : t("rowMenu.copy")
+                                    }
+                                    aria-label={
+                                      copied === item.id ? t("mainTab.success") : t("rowMenu.copy")
+                                    }
+                                    onClick={() => void copyEntryText(item.id)}
+                                  >
+                                    {copied === item.id ? (
+                                      <IconCheck size={14} stroke={2.5} />
+                                    ) : (
+                                      <IconCopy size={14} stroke={2} />
                                     )}
-                                  {item.hasAudio || item.hasCallTracks ? (
-                                    <div className="ui-history__audio">
-                                      {fullEntry ? (
-                                        <HistoryAudioTrack
-                                          entry={fullEntry}
-                                          activeAudioId={activeAudioId}
-                                          onActiveAudioChange={setActiveAudioId}
-                                        />
-                                      ) : (
-                                        <HistoryAudioTrackPlaceholder
-                                          loading={isLoadingFullEntry}
-                                          onLoadRequested={() => {
-                                            void loadFullEntry(item.id);
-                                          }}
-                                        />
-                                      )}
-                                    </div>
-                                  ) : null}
-                                </div>
-                                <div className="ui-history__actions">
-                                  {item.status === "recording" ? (
-                                    <span aria-hidden="true" style={{ width: 32, height: 32 }} />
-                                  ) : item.status === "processing" ? (
-                                    <Button
-                                      variant="destructive"
-                                      className="ui-icon-button"
-                                      title={t("mainTab.stopProcessing")}
-                                      aria-label={t("mainTab.stopProcessing")}
-                                      onClick={() => cancelEntry(item.id)}
-                                    >
-                                      <IconSquare size={12} stroke={2} fill="currentColor" />
-                                    </Button>
-                                  ) : (item.status === "failed" || item.status === "interrupted") &&
-                                    ((source === "voice" && item.hasAudio) ||
-                                      (source === "call" && item.hasCallTracks) ||
-                                      (source === "file" && item.hasFilePath)) ? (
-                                    <Button
-                                      className="ui-icon-button"
-                                      disabled={retryingId === item.id}
-                                      title={t("mainTab.retryProcess")}
-                                      aria-label={t("mainTab.retryProcess")}
-                                      onClick={() => {
-                                        void retryEntry(item.id);
-                                      }}
-                                    >
-                                      {retryingId === item.id ? (
-                                        <Spinner size={14} label={t("mainTab.retryProcess")} />
-                                      ) : (
-                                        <IconRotate2 size={14} stroke={2} />
-                                      )}
-                                    </Button>
+                                  </Button>
+                                )}
+                              {source === "voice" &&
+                                item.textLength > 0 &&
+                                (item.status === "completed" || !item.status) && (
+                                  <Dialog
+                                    trigger={
+                                      <Button
+                                        className="ui-icon-button"
+                                        aria-label={t("mainTab.paste")}
+                                        title={t("mainTab.paste")}
+                                      >
+                                        <IconClipboard size={15} aria-hidden="true" />
+                                      </Button>
+                                    }
+                                    open={pasteEntryId === item.id}
+                                    onOpenChange={(open) => {
+                                      if (pasting) return;
+                                      setPasteFeedback(null);
+                                      setPasteEntryId(open ? item.id : null);
+                                    }}
+                                    title={t("mainTab.paste")}
+                                    description={t("mainTab.pasteDescription")}
+                                    actions={
+                                      <>
+                                        <Button
+                                          variant="primary"
+                                          disabled={pasting}
+                                          onClick={() => void pasteHistoryEntry()}
+                                        >
+                                          {t("mainTab.paste")}
+                                        </Button>
+                                        {pasteFeedback?.error && (
+                                          <Button onClick={() => void copyEntryText(item.id)}>
+                                            {t("summary.copy")}
+                                          </Button>
+                                        )}
+                                      </>
+                                    }
+                                  >
+                                    {pasteFeedback?.error && (
+                                      <p role="alert" className="ui-history-entry__error">
+                                        {pasteFeedback.message}
+                                      </p>
+                                    )}
+                                  </Dialog>
+                                )}
+                              {item.status === "recording" ? (
+                                <span aria-hidden="true" style={{ width: 28, height: 28 }} />
+                              ) : item.status === "processing" ? (
+                                <Button
+                                  variant="destructive"
+                                  className="ui-icon-button"
+                                  title={t("mainTab.stopProcessing")}
+                                  aria-label={t("mainTab.stopProcessing")}
+                                  onClick={() => cancelEntry(item.id)}
+                                >
+                                  <IconSquare size={12} stroke={2} fill="currentColor" />
+                                </Button>
+                              ) : (item.status === "failed" || item.status === "interrupted") &&
+                                ((source === "voice" && item.hasAudio) ||
+                                  (source === "call" && item.hasCallTracks) ||
+                                  (source === "file" && item.hasFilePath)) ? (
+                                <Button
+                                  className="ui-icon-button"
+                                  disabled={retryingId === item.id}
+                                  title={t("mainTab.retryProcess")}
+                                  aria-label={t("mainTab.retryProcess")}
+                                  onClick={() => {
+                                    void retryEntry(item.id);
+                                  }}
+                                >
+                                  {retryingId === item.id ? (
+                                    <Spinner size={14} label={t("mainTab.retryProcess")} />
                                   ) : (
-                                    <RowActionsMenu
-                                      label={t("rowMenu.actions")}
-                                      items={
-                                        [
-                                          (source === "file" || source === "call") && {
-                                            key: "edit",
-                                            label: t("rowMenu.edit"),
-                                            icon: <IconPencil size={14} stroke={2} />,
-                                            onSelect: () => {
-                                              void editEntry(item.id);
-                                            },
-                                          },
-                                          source === "voice" && {
-                                            key: "correction",
-                                            label: "Запомнить исправление…",
-                                            icon: <IconPencil size={14} />,
-                                            onSelect: () => {
-                                              void invoke("open_settings_tab", {
-                                                tab: "vocabulary",
-                                                resultId: item.id,
-                                              });
-                                            },
-                                          },
-                                          {
-                                            key: "copy",
-                                            label:
-                                              copied === item.id || retrySucceededId === item.id
-                                                ? t("mainTab.success")
-                                                : t("rowMenu.copy"),
-                                            icon:
-                                              copied === item.id || retrySucceededId === item.id ? (
-                                                <IconCheck size={14} stroke={2.5} />
-                                              ) : (
-                                                <IconCopy size={14} stroke={2} />
-                                              ),
-                                            onSelect: () => {
-                                              void copyEntryText(item.id);
-                                            },
-                                          },
-                                          {
-                                            key: "summarize",
-                                            label: t("rowMenu.summarize"),
-                                            icon: <IconListCheck size={14} stroke={2} />,
-                                            disabled: !summaryAvailable,
-                                            hint: t("summary.unavailable.tooltip"),
-                                            onSelect: () => {
-                                              void loadFullEntry(item.id).then((entry) => {
-                                                if (entry) {
-                                                  setSummaryEntry(entry);
-                                                }
-                                              });
-                                            },
-                                          },
-                                        ].filter(Boolean) as RowActionItem[]
-                                      }
-                                    />
+                                    <IconRotate2 size={14} stroke={2} />
                                   )}
-                                  {item.status !== "processing" && item.status !== "recording" && (
-                                    <Button
-                                      variant="destructive"
-                                      className="ui-icon-button"
-                                      title={t("mainTab.delete")}
-                                      aria-label={t("mainTab.delete")}
-                                      onClick={() => deleteEntry(item.id)}
-                                    >
-                                      <IconTrash size={14} stroke={2} />
-                                    </Button>
-                                  )}
+                                </Button>
+                              ) : (
+                                <RowActionsMenu
+                                  label={t("rowMenu.actions")}
+                                  items={
+                                    [
+                                      (source === "file" || source === "call") && {
+                                        key: "edit",
+                                        label: t("rowMenu.edit"),
+                                        icon: <IconPencil size={14} stroke={2} />,
+                                        onSelect: () => {
+                                          void editEntry(item.id);
+                                        },
+                                      },
+                                      source === "voice" && {
+                                        key: "correction",
+                                        label: "Запомнить исправление…",
+                                        icon: <IconPencil size={14} />,
+                                        onSelect: () => {
+                                          void invoke("open_settings_tab", {
+                                            tab: "vocabulary",
+                                            resultId: item.id,
+                                          });
+                                        },
+                                      },
+                                      {
+                                        key: "copy",
+                                        label:
+                                          copied === item.id || retrySucceededId === item.id
+                                            ? t("mainTab.success")
+                                            : t("rowMenu.copy"),
+                                        icon:
+                                          copied === item.id || retrySucceededId === item.id ? (
+                                            <IconCheck size={14} stroke={2.5} />
+                                          ) : (
+                                            <IconCopy size={14} stroke={2} />
+                                          ),
+                                        onSelect: () => {
+                                          void copyEntryText(item.id);
+                                        },
+                                      },
+                                      {
+                                        key: "summarize",
+                                        label: t("rowMenu.summarize"),
+                                        icon: <IconListCheck size={14} stroke={2} />,
+                                        disabled: !summaryAvailable && item.summaryCount === 0,
+                                        hint: t("summary.unavailable.tooltip"),
+                                        onSelect: () => {
+                                          void loadFullEntry(item.id).then((entry) => {
+                                            if (entry) {
+                                              setSummaryEntry(entry);
+                                            }
+                                          });
+                                        },
+                                      },
+                                    ].filter(Boolean) as RowActionItem[]
+                                  }
+                                />
+                              )}
+                              {item.status !== "processing" && item.status !== "recording" && (
+                                <Button
+                                  variant="destructive"
+                                  className="ui-icon-button"
+                                  title={t("mainTab.delete")}
+                                  aria-label={t("mainTab.delete")}
+                                  onClick={() => deleteEntry(item.id)}
+                                >
+                                  <IconTrash size={14} stroke={2} />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="ui-history-entry__body">
+                            {item.callBrief && (
+                              <section
+                                className="ui-call-brief"
+                                aria-label={t("summary.callBrief")}
+                              >
+                                <div className="ui-call-brief__header">
+                                  <strong>{t("summary.callBrief")}</strong>
+                                  <Button
+                                    onClick={() =>
+                                      void copyText(`brief-${item.id}`, item.callBrief ?? "")
+                                    }
+                                  >
+                                    {copied === `brief-${item.id}`
+                                      ? t("summary.copied")
+                                      : t("summary.copy")}
+                                  </Button>
                                 </div>
+                                <MarkdownText text={item.callBrief} />
+                              </section>
+                            )}
+                            {isBusy ? (
+                              <>
+                                {displayText ? (
+                                  <ExpandableHistoryText
+                                    text={displayText}
+                                    textLength={displayTextLength}
+                                    hasSpeakerTranscript={false}
+                                    expanded={isExpanded}
+                                    editing={false}
+                                    loading={false}
+                                    onSpeakerRename={() => {}}
+                                    onToggle={() => toggleExpanded(item.id)}
+                                  />
+                                ) : null}
+                                {item.errorMessage ? (
+                                  <div className="ui-history-entry__error">{item.errorMessage}</div>
+                                ) : null}
+                              </>
+                            ) : isFailed ? (
+                              <div className="ui-history-entry__error">
+                                {item.errorMessage || t("mainTab.audioSavedLocally")}
                               </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                            ) : (
+                              <ExpandableHistoryText
+                                text={displayText}
+                                textLength={displayTextLength}
+                                hasSpeakerTranscript={item.mode === "speakers"}
+                                speakers={fullEntry?.speakers}
+                                segments={isExpanded ? fullEntry?.segments : undefined}
+                                expanded={isExpanded}
+                                editing={editingSpeakerEntryId === item.id}
+                                loading={isExpanded && isLoadingFullEntry && !fullEntry}
+                                onSpeakerRename={(speakerId, label) => {
+                                  if (fullEntry) {
+                                    return renameSpeaker(fullEntry, speakerId, label);
+                                  }
+                                }}
+                                onToggle={() => toggleExpanded(item.id)}
+                              />
+                            )}
+                            {isExpanded &&
+                              fullEntry &&
+                              source === "voice" &&
+                              historyTextVariants(fullEntry).length > 0 && (
+                                <HistoryTextVariantControl
+                                  entry={fullEntry}
+                                  value={textVariant}
+                                  onChange={(value) =>
+                                    setTextVariants((current) =>
+                                      new Map(current).set(item.id, value),
+                                    )
+                                  }
+                                />
+                              )}
+                            {item.hasAudio || item.hasCallTracks ? (
+                              <div className="ui-history-entry__audio">
+                                {fullEntry ? (
+                                  <HistoryAudioTrack
+                                    entry={fullEntry}
+                                    activeAudioId={activeAudioId}
+                                    onActiveAudioChange={setActiveAudioId}
+                                  />
+                                ) : (
+                                  <HistoryAudioTrackPlaceholder
+                                    loading={isLoadingFullEntry}
+                                    onLoadRequested={() => {
+                                      void loadFullEntry(item.id);
+                                    }}
+                                  />
+                                )}
+                              </div>
+                            ) : null}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
                 </div>
               ))}
               {hiddenHistoryCount > 0 && (

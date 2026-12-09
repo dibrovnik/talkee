@@ -1,0 +1,416 @@
+/*
+ * Transient feedback surfaces: sonner toasts, slide-to-confirm, inline confirm
+ * and the secure-field reveal. Imported from ToastProvider so the settings
+ * window always has it (and from the dev Gallery, which can run standalone);
+ * every color is a semantic token and every animation has a reduced-motion
+ * fallback.
+ */
+
+/* ── Sonner toasts ───────────────────────────────────── */
+
+/*
+ * Sonner sets `data-sonner-theme` on the toaster and hard-codes its palette
+ * there. `:root` + two attributes outranks those rules regardless of the order
+ * in which the library injects its stylesheet, and `light-dark()` keeps the
+ * surface correct when the app theme is pinned in either direction.
+ */
+:root [data-sonner-toaster][data-sonner-theme] {
+  --width: 340px;
+  --border-radius: 10px;
+  /* Keep the dismiss control away from the status icon. */
+  --toast-close-button-start: unset;
+  --toast-close-button-end: 0;
+  --toast-close-button-transform: translate(35%, -35%);
+  --normal-bg: var(--control-bg);
+  --normal-bg-hover: var(--control-bg-hover);
+  --normal-border: var(--border-strong);
+  --normal-border-hover: var(--border-strong);
+  --normal-text: var(--label);
+  --success-bg: var(--control-bg);
+  --success-border: var(--border-strong);
+  --success-text: var(--label);
+  --info-bg: var(--control-bg);
+  --info-border: var(--border-strong);
+  --info-text: var(--label);
+  --warning-bg: var(--control-bg);
+  --warning-border: var(--border-strong);
+  --warning-text: var(--label);
+  --error-bg: var(--control-bg);
+  --error-border: var(--border-strong);
+  --error-text: var(--label);
+  /* Above the onboarding overlay (9999) and top modal scrim (10001). */
+  z-index: 10002;
+  font-family: var(--font);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] {
+  transition:
+    transform 180ms var(--ease-out),
+    opacity 160ms ease,
+    height 180ms var(--ease-out);
+}
+
+:root [data-sonner-toast].ui-toast-item {
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-group);
+  background: var(--control-bg);
+  border-color: var(--border-strong);
+  color: var(--label);
+  box-shadow: var(--shadow-modal);
+  font-size: var(--fs-callout);
+}
+
+:root [data-sonner-toast].ui-toast-item [data-content] {
+  gap: 3px;
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] .ui-toast-item__title {
+  color: var(--label);
+  font-size: var(--fs-callout);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] .ui-toast-item__description {
+  color: var(--label-2);
+  font-size: var(--fs-subhead);
+  line-height: 1.45;
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] [data-icon] {
+  color: var(--label-2);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast][data-type="success"] [data-icon] {
+  color: var(--success);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast][data-type="error"] [data-icon] {
+  color: var(--danger);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast][data-type="warning"] [data-icon] {
+  color: var(--warning);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] .ui-toast-item__action {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  transition: background-color 140ms ease;
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] .ui-toast-item__action:hover {
+  background: var(--accent-hover);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] .ui-toast-item__cancel {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--label-2);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] .ui-toast-item__cancel:hover {
+  background: var(--control-muted);
+  color: var(--label);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast] .ui-toast-item__close {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--separator);
+  border-radius: 999px;
+  background: var(--control-bg);
+  color: var(--label-2);
+}
+
+:root [data-sonner-toaster][data-sonner-theme] [data-sonner-toast] .ui-toast-item__close:hover {
+  border-color: var(--border-strong);
+  background: var(--control-bg-hover);
+  color: var(--label);
+}
+
+:root [data-sonner-toaster] [data-sonner-toast]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: var(--shadow-modal);
+}
+
+:root [data-sonner-toaster][data-sonner-theme] [data-sonner-toast] [data-button]:focus-visible,
+:root
+  [data-sonner-toaster][data-sonner-theme]
+  [data-sonner-toast]
+  [data-close-button]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* ── Slide to confirm ────────────────────────────────── */
+
+.ui-slide-confirm-shell {
+  display: block;
+  max-width: 100%;
+}
+
+.ui-slide-confirm {
+  position: relative;
+  display: block;
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-group);
+  background: var(--control-bg);
+  overflow: hidden;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.ui-slide-confirm:hover:not([data-disabled="true"]) {
+  background: var(--control-bg-hover);
+}
+
+.ui-slide-confirm:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ui-slide-confirm[data-disabled="true"] {
+  opacity: 0.5;
+}
+
+.ui-slide-confirm__fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: var(--control-muted);
+  transition: transform 180ms var(--ease-out);
+  pointer-events: none;
+}
+
+.ui-slide-confirm[data-dragging="true"] .ui-slide-confirm__fill {
+  transition: none;
+}
+
+.ui-slide-confirm__label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 48px;
+  color: var(--label-2);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transition:
+    color 140ms ease,
+    opacity 140ms ease;
+}
+
+.ui-slide-confirm[data-dragging="true"] .ui-slide-confirm__label {
+  opacity: 0.6;
+}
+
+.ui-slide-confirm[data-confirmed="true"] .ui-slide-confirm__label {
+  color: var(--label);
+}
+
+.ui-slide-confirm__mark {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: var(--border-strong);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.ui-slide-confirm__handle {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  cursor: grab;
+  will-change: transform;
+  transition:
+    transform 180ms var(--ease-out),
+    background-color 140ms ease;
+}
+
+.ui-slide-confirm[data-dragging="true"] .ui-slide-confirm__handle {
+  cursor: grabbing;
+  transition: none;
+}
+
+.ui-slide-confirm[data-confirmed="true"] .ui-slide-confirm__handle {
+  cursor: default;
+}
+
+.ui-slide-confirm[data-disabled="true"] .ui-slide-confirm__handle {
+  cursor: not-allowed;
+}
+
+.ui-slide-confirm[data-destructive="true"] {
+  border-color: var(--danger-border);
+}
+
+.ui-slide-confirm[data-destructive="true"] .ui-slide-confirm__fill {
+  background: var(--danger-soft);
+}
+
+.ui-slide-confirm[data-destructive="true"] .ui-slide-confirm__label {
+  color: var(--danger);
+}
+
+.ui-slide-confirm[data-destructive="true"][data-confirmed="true"] .ui-slide-confirm__label {
+  color: var(--danger);
+}
+
+/* ── Inline confirm ──────────────────────────────────── */
+
+.ui-inline-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ui-inline-confirm__question {
+  color: var(--label-2);
+  font-size: var(--fs-subhead);
+  white-space: nowrap;
+}
+
+/* ── Secure field reveal ─────────────────────────────── */
+
+.ui-secret-field__glyph {
+  position: relative;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+}
+
+.ui-secret-field__glyph-icon {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    opacity 140ms ease,
+    transform 180ms var(--ease-out);
+}
+
+.ui-secret-field__glyph-icon--hide {
+  opacity: 0;
+  transform: scale(0.72) rotate(-10deg);
+}
+
+.ui-secret-field[data-revealed="true"] .ui-secret-field__glyph-icon--hide {
+  opacity: 1;
+  transform: none;
+}
+
+.ui-secret-field__glyph-icon--show {
+  opacity: 1;
+  transform: none;
+}
+
+.ui-secret-field[data-revealed="true"] .ui-secret-field__glyph-icon--show {
+  opacity: 0;
+  transform: scale(0.72) rotate(10deg);
+}
+
+.ui-secret-field__sheen {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ui-secret-field[data-interacted="true"][data-revealed="true"] .ui-secret-field__sheen {
+  animation: ui-secret-ring-in 200ms var(--ease-out);
+}
+
+.ui-secret-field[data-interacted="true"][data-revealed="false"] .ui-secret-field__sheen {
+  animation: ui-secret-ring-out 200ms var(--ease-out);
+}
+
+@keyframes ui-secret-ring-in {
+  from {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes ui-secret-ring-out {
+  from {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.ui-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root [data-sonner-toaster] [data-sonner-toast],
+  :root [data-sonner-toast].ui-toast-item {
+    transition: none;
+  }
+
+  .ui-slide-confirm__fill,
+  .ui-slide-confirm__handle,
+  .ui-slide-confirm__label,
+  .ui-secret-field__glyph-icon {
+    transition: none;
+  }
+
+  .ui-secret-field[data-interacted="true"] .ui-secret-field__sheen {
+    animation: none;
+  }
+}

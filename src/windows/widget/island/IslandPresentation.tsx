@@ -1,23 +1,36 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { NATIVE_VOICE_LEVEL_EVENT } from "../../../lib/hotkeyEvents";
 import { useI18n } from "../../../lib/i18n";
-import { IconCopy } from "../../../lib/icons";
 import { logError } from "../../../lib/logger";
-import { Button } from "../../../ui/Button";
+import "../../../styles/island.css";
 import { TextTicker } from "../ticker/TextTicker";
 import {
+  IslandCallLabel,
+  IslandCleanupMark,
+  IslandCopyButton,
+  IslandDoneMark,
+  IslandLevelBars,
+  IslandNoticeAction,
+  IslandProcessingPulse,
+  IslandRecordingDot,
+  IslandTimer,
+} from "./IslandVisuals";
+import {
   computeIslandLayout,
+  type IslandLayout,
   type IslandLayoutInput,
   type IslandVisualState,
   islandTransition,
 } from "./islandLayout";
-import { islandBarScale, islandVoiceLevel } from "./islandLevel";
-import { type IslandNotice, islandNoticeIsInteractive, islandShowsCopyButton } from "./islandState";
+import { islandVoiceLevel } from "./islandLevel";
+import { type IslandNotice, islandShowsCopyButton, islandShowsNoticeCopy } from "./islandState";
+import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 
 const LEVEL_FRAME_MS = 1000 / 30;
+const COPIED_FEEDBACK_MS = 1400;
 
 export interface IslandPresentationProps {
   anchor: IslandLayoutInput;
@@ -42,131 +55,114 @@ export function IslandPresentation({
 }: IslandPresentationProps): ReactElement {
   const { t } = useI18n();
   const reduced = usePrefersReducedMotion();
-  const showCopy = islandShowsCopyButton(state, copyText);
+  const { copied, copy } = useCopyFeedback();
   const layout = computeIslandLayout(state, anchor, {
     cleanupEnabled,
     noticeText: notice?.message ?? "",
     ticker: tickerText.length > 0,
   });
   const earWidth = Math.max(0, (layout.width - anchor.notchWidth) / 2);
-  const expandedRadius = layout.expanded ? 22 : 14;
+  const bottomRadius = layout.expanded ? 22 : 14;
+  const showDoneCopy = islandShowsCopyButton(state, copyText) && Boolean(copyText);
+  const showNoticeCopy = islandShowsNoticeCopy(state, notice, copyText) && Boolean(copyText);
+  const slotHeight = tickerText ? anchor.notchHeight : undefined;
+
+  const leftContent = islandLeftContent({
+    layout,
+    state,
+    elapsedMs,
+    doneCopy: showDoneCopy,
+    listeningLabel: t("widget.listening"),
+    cleanupLabel: t("cleanup.indicator"),
+    doneLabel: t("widget.pasted"),
+  });
+  const rightContent = islandRightContent({
+    layout,
+    state,
+    reduced,
+    doneCopy: showDoneCopy,
+    processingLabel: t("widget.processing"),
+    copyLabel: copied ? t("island.copied") : t("island.copy"),
+    copied,
+    onCopy: () => copy(copyText ?? ""),
+    doneLabel: t("widget.pasted"),
+    callLabel: t("widget.island.call"),
+  });
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "transparent",
-        pointerEvents: islandNoticeIsInteractive(notice) ? "auto" : "none",
-      }}
-    >
+    <div className="talkee-island" data-state={state}>
       <div
+        className="talkee-island__shell"
         style={{
-          position: "absolute",
-          left: "50%",
-          top: 0,
-          transform: "translateX(-50%)",
           width: layout.width,
           height: layout.height,
-          background: "#000",
-          borderBottomLeftRadius: expandedRadius,
-          borderBottomRightRadius: expandedRadius,
+          borderBottomLeftRadius: bottomRadius,
+          borderBottomRightRadius: bottomRadius,
           opacity: reduced && state === "idle" ? 0 : 1,
           transition: islandTransition(reduced),
         }}
       >
-        <Shoulder side="left" />
-        <Shoulder side="right" />
-        <Slot
-          side="left"
-          width={earWidth}
-          height={tickerText ? anchor.notchHeight : undefined}
-          reduced={reduced}
-          contentKey={layout.leftSlot}
+        <div
+          className="talkee-island__ear talkee-island__ear--left"
+          style={{
+            width: earWidth,
+            height: slotHeight ?? "100%",
+            transition: islandTransition(reduced),
+          }}
         >
-          {layout.leftSlot === "recording" && (
-            <>
-              <RecordingDot />
-              <Timer elapsedMs={elapsedMs} />
-            </>
-          )}
-          {layout.leftSlot === "cleanup" && <CleanupMark label={t("cleanup.indicator")} />}
-        </Slot>
-        <Slot
-          side="right"
-          width={earWidth}
-          height={tickerText ? anchor.notchHeight : undefined}
-          reduced={reduced}
-          contentKey={layout.rightSlot}
+          <SlotContent key={`left:${leftContent.key}`} node={leftContent.node} />
+        </div>
+        <div
+          className="talkee-island__ear talkee-island__ear--right"
+          style={{
+            width: earWidth,
+            height: slotHeight ?? "100%",
+            transition: islandTransition(reduced),
+          }}
         >
-          {layout.rightSlot === "level" && <LevelBars active={state === "recording"} />}
-          {layout.rightSlot === "spinner" && <ProcessingSpinner reduced={reduced} />}
-          {layout.rightSlot === "check" &&
-            (showCopy && copyText ? (
-              <CopyButton
-                label={t("widget.idle.copy")}
-                onCopy={() => {
-                  void writeText(copyText);
-                }}
-              />
-            ) : (
-              <DoneCheck />
-            ))}
-          {layout.rightSlot === "call" && <CallLabel label={t("widget.island.call")} />}
-        </Slot>
+          <SlotContent key={`right:${rightContent.key}`} node={rightContent.node} />
+        </div>
+
         {layout.expanded && notice && (
-          <div
-            style={{
-              position: "absolute",
-              left: 16,
-              right: 16,
-              top: anchor.notchHeight + 8,
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-              alignItems: "flex-start",
-            }}
-          >
-            <div
-              style={{
-                color: "#fff",
-                fontSize: 13,
-                lineHeight: "16px",
-                display: "-webkit-box",
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: "vertical",
-                overflow: "hidden",
-              }}
-            >
-              {notice.message}
+          <div className="talkee-island__notice" style={{ top: anchor.notchHeight + 8 }}>
+            <div className="talkee-island__notice-line">
+              <span
+                aria-hidden="true"
+                className={`talkee-island__notice-mark${
+                  notice.tone === "info" ? " talkee-island__notice-mark--info" : ""
+                }`}
+              />
+              <p className="talkee-island__notice-text" aria-live="polite">
+                {notice.message}
+              </p>
             </div>
-            {notice.actionLabel && (
-              <Button
-                style={{ background: "#fff", color: "#000" }}
-                onClick={() => {
-                  if (notice.actionTab) {
-                    void invoke("open_settings_tab", { tab: notice.actionTab });
-                  }
-                  void invoke("hide_widget_notice");
-                }}
-              >
-                {notice.actionLabel}
-              </Button>
+            {(showNoticeCopy || notice.actionLabel) && (
+              <div className="talkee-island__notice-actions">
+                {showNoticeCopy && (
+                  <IslandCopyButton
+                    label={copied ? t("island.copied") : t("island.copy")}
+                    copied={copied}
+                    onClick={() => copy(copyText ?? "")}
+                  />
+                )}
+                {notice.actionLabel && (
+                  <IslandNoticeAction
+                    label={notice.actionLabel}
+                    onClick={() => {
+                      if (notice.actionTab) {
+                        void invoke("open_settings_tab", { tab: notice.actionTab });
+                      }
+                      void invoke("hide_widget_notice");
+                    }}
+                  />
+                )}
+              </div>
             )}
           </div>
         )}
+
         {tickerText && (
-          <div
-            style={{
-              position: "absolute",
-              left: 16,
-              right: 16,
-              bottom: 6,
-              height: 18,
-              display: "flex",
-              alignItems: "center",
-            }}
-          >
+          <div className="talkee-island__ticker">
             <TextTicker text={tickerText} live={tickerLive} />
           </div>
         )}
@@ -175,177 +171,141 @@ export function IslandPresentation({
   );
 }
 
-function Shoulder({ side }: { side: "left" | "right" }): ReactElement {
-  const mirror = side === "right";
-  return (
-    <div
-      aria-hidden="true"
-      style={{
-        position: "absolute",
-        top: 0,
-        [side]: -8,
-        width: 8,
-        height: 8,
-        background: `radial-gradient(circle at ${mirror ? "100%" : "0"} 100%, transparent 8px, #000 8.5px)`,
-      }}
-    />
-  );
+interface SlotContentProps {
+  node: ReactNode;
 }
 
-function Slot({
-  side,
-  width,
-  height,
-  reduced,
-  contentKey,
-  children,
+interface IslandSlotContent {
+  key: string;
+  node: ReactNode;
+}
+
+function islandLeftContent({
+  layout,
+  state,
+  elapsedMs,
+  doneCopy,
+  listeningLabel,
+  cleanupLabel,
+  doneLabel,
 }: {
-  side: "left" | "right";
-  width: number;
-  height?: number;
+  layout: IslandLayout;
+  state: IslandVisualState;
+  elapsedMs: number;
+  doneCopy: boolean;
+  listeningLabel: string;
+  cleanupLabel: string;
+  doneLabel: string;
+}): IslandSlotContent {
+  if (layout.leftSlot === "recording" || layout.leftSlot === "call") {
+    return {
+      key: layout.leftSlot,
+      node: (
+        <>
+          <IslandRecordingDot label={listeningLabel} />
+          <IslandTimer elapsedMs={elapsedMs} />
+        </>
+      ),
+    };
+  }
+  if (layout.leftSlot === "cleanup") {
+    return { key: "cleanup", node: <IslandCleanupMark label={cleanupLabel} /> };
+  }
+  if (state === "done" && doneCopy) {
+    return { key: "done-copy", node: <IslandDoneMark label={doneLabel} /> };
+  }
+  return { key: "empty", node: null };
+}
+
+function islandRightContent({
+  layout,
+  state,
+  reduced,
+  doneCopy,
+  processingLabel,
+  copyLabel,
+  copied,
+  onCopy,
+  doneLabel,
+  callLabel,
+}: {
+  layout: IslandLayout;
+  state: IslandVisualState;
   reduced: boolean;
-  contentKey: string;
-  children: React.ReactNode;
-}): ReactElement {
-  return (
-    <div
-      style={{
-        position: "absolute",
-        top: 0,
-        [side]: 0,
-        width,
-        height: height ?? "100%",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color: "#fff",
-        overflow: "hidden",
-        transition: islandTransition(reduced),
-      }}
-    >
-      <div key={contentKey} className="island-slot-content">
-        {children}
-      </div>
-    </div>
-  );
+  doneCopy: boolean;
+  processingLabel: string;
+  copyLabel: string;
+  copied: boolean;
+  onCopy: () => void;
+  doneLabel: string;
+  callLabel: string;
+}): IslandSlotContent {
+  if (layout.rightSlot === "level") {
+    return { key: "level", node: <LevelBars active={state === "recording"} /> };
+  }
+  if (layout.rightSlot === "spinner") {
+    return {
+      key: "spinner",
+      node: <IslandProcessingPulse label={processingLabel} reduced={reduced} />,
+    };
+  }
+  if (layout.rightSlot === "check") {
+    if (doneCopy) {
+      return {
+        key: "copy",
+        node: <IslandCopyButton label={copyLabel} copied={copied} iconOnly onClick={onCopy} />,
+      };
+    }
+    return { key: "check", node: <IslandDoneMark label={doneLabel} /> };
+  }
+  if (layout.rightSlot === "call") {
+    return { key: "call", node: <IslandCallLabel label={callLabel} /> };
+  }
+  return { key: "empty", node: null };
 }
 
-function RecordingDot(): ReactElement {
-  return (
-    <span
-      aria-hidden="true"
-      style={{ width: 8, height: 8, borderRadius: "50%", background: "#ff3b30", flex: "0 0 auto" }}
-    />
-  );
-}
-
-function Timer({ elapsedMs }: { elapsedMs: number }): ReactElement {
-  return (
-    <span style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", color: "#fff" }}>
-      {formatIslandTimer(elapsedMs)}
-    </span>
-  );
+function SlotContent({ node }: SlotContentProps): ReactElement {
+  return <div className="island-slot-content">{node}</div>;
 }
 
 function LevelBars({ active }: { active: boolean }): ReactElement {
   const level = useVoiceLevel(active);
-  return (
-    <span
-      aria-hidden="true"
-      style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 14 }}
-    >
-      {[0, 1, 2, 3, 4].map((index) => {
-        return (
-          <span
-            key={index}
-            className="island-level-bar"
-            style={{
-              width: 2,
-              height: 14,
-              transform: `scaleY(${islandBarScale(level, index)})`,
-              borderRadius: 1,
-              background: "#fff",
-            }}
-          />
-        );
-      })}
-    </span>
-  );
+  return <IslandLevelBars level={level} />;
 }
 
-function ProcessingSpinner({ reduced }: { reduced: boolean }): ReactElement {
-  return (
-    <span
-      aria-hidden="true"
-      style={{
-        width: 10,
-        height: 10,
-        borderRadius: "50%",
-        border: "1.5px solid rgba(255,255,255,0.35)",
-        borderTopColor: "#fff",
-        animation: reduced ? "none" : "spin 0.8s linear infinite",
-      }}
-    />
-  );
-}
+function useCopyFeedback(): { copied: boolean; copy: (text: string) => void } {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
 
-function CopyButton({ label, onCopy }: { label: string; onCopy: () => void }): ReactElement {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onCopy();
-      }}
-      style={{
-        width: 22,
-        height: 22,
-        border: "none",
-        borderRadius: 11,
-        padding: 0,
-        background: "rgba(255,255,255,0.16)",
-        color: "#fff",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        cursor: "pointer",
-        pointerEvents: "auto",
-      }}
-    >
-      <IconCopy size={12} stroke={2} />
-    </button>
-  );
-}
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
-function DoneCheck(): ReactElement {
-  return (
-    <span aria-hidden="true" style={{ color: "#fff", fontSize: 14, lineHeight: 1 }}>
-      ✓
-    </span>
-  );
-}
+  const copy = (text: string): void => {
+    if (!text.trim()) {
+      return;
+    }
+    void writeText(text)
+      .then(() => {
+        setCopied(true);
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+        }
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          setCopied(false);
+        }, COPIED_FEEDBACK_MS);
+      })
+      .catch((error) => {
+        void logError("ISLAND", `Failed to copy island text: ${String(error)}`);
+      });
+  };
 
-function CleanupMark({ label }: { label: string }): ReactElement {
-  return (
-    <span
-      role="img"
-      aria-label={label}
-      title={label}
-      style={{ width: 6, height: 6, borderRadius: "50%", background: "#fff" }}
-    />
-  );
-}
-
-function CallLabel({ label }: { label: string }): ReactElement {
-  return <span style={{ fontSize: 12, color: "#fff" }}>{label}</span>;
-}
-
-function formatIslandTimer(elapsedMs: number): string {
-  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+  return { copied, copy };
 }
 
 function useVoiceLevel(active: boolean): number {
@@ -389,17 +349,4 @@ function useVoiceLevel(active: boolean): number {
   }, [active]);
 
   return level;
-}
-
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = (): void => setReduced(media.matches);
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, []);
-  return reduced;
 }

@@ -14,6 +14,7 @@ export const TRAY_CALL_ACTION_EVENT = "tray-call-action";
 export const CALL_CAPTURE_STOP_REQUEST_EVENT = "call-capture-stop-request";
 export const WIDGET_RETRY_PROCESSING_EVENT = "widget-retry-processing";
 export const PROCESSING_CANCEL_REQUEST_EVENT = "processing-cancel-request";
+export const PROCESSING_CANCEL_RESULT_EVENT = "processing-cancel-result";
 export const SELECTION_TEXT_REQUEST_EVENT = "selection-text-request";
 export const SELECTION_TEXT_RESPONSE_EVENT = "selection-text-response";
 export const DICTATION_STREAM_UPDATE_EVENT = "dictation-stream:update";
@@ -83,6 +84,12 @@ export interface WidgetRetryProcessingPayload {
 
 export interface ProcessingCancelRequestPayload {
   entryId: string;
+}
+
+export interface ProcessingCancelResultPayload {
+  entryId: string;
+  /** False when the job already settled; the row must be refreshed, not stopped. */
+  cancelled: boolean;
 }
 
 export interface CallCaptureStopRequestPayload {

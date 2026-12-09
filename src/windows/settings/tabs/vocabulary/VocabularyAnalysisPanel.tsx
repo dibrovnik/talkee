@@ -1,5 +1,6 @@
 import { emit, listen } from "@tauri-apps/api/event";
 import { type ReactElement, useEffect, useState } from "react";
+import { useI18n } from "../../../../lib/i18n";
 import type { AppSettings } from "../../../../lib/store";
 import { resolveSummaryBackend } from "../../../../lib/summarize";
 import {
@@ -7,11 +8,14 @@ import {
   type VocabularyClient,
   type VocabularyState,
 } from "../../../../lib/vocabulary";
+import { Badge } from "../../../../ui/Badge";
 import { Button } from "../../../../ui/Button";
 import { FormRow } from "../../../../ui/FormRow";
 import { FormSection } from "../../../../ui/FormSection";
 import { SelectMenu } from "../../../../ui/SelectMenu";
+import { Spinner } from "../../../../ui/Spinner";
 import { Toggle } from "../../../../ui/Toggle";
+import { toast } from "../../../../ui/toast";
 import {
   ANALYSIS_CANCEL_EVENT,
   ANALYSIS_PROGRESS_EVENT,
@@ -20,6 +24,18 @@ import {
   type AnalysisProgress,
   analysisIdentity,
 } from "../../../widget/services/vocabularyAnalysisCoordinator";
+import { VocabularyDialog } from "./VocabularyDialog";
+
+const STATUS_LABELS = {
+  idle: "ожидание",
+  preparing: "подготовка",
+  running: "анализ",
+  completed: "завершён",
+  paused: "можно продолжить",
+  cancelled: "отменён",
+  failed: "ошибка",
+  "needs-attention": "нужна проверка",
+} as const;
 
 export function VocabularyAnalysisPanel({
   state,
@@ -30,6 +46,7 @@ export function VocabularyAnalysisPanel({
   client: VocabularyClient;
   settings: AppSettings | null;
 }): ReactElement {
+  const { t } = useI18n();
   const [identity, setIdentity] = useState<AnalysisIdentity | null>(null);
   const [progress, setProgress] = useState<AnalysisProgress | null>(null);
   const [error, setError] = useState("");
@@ -75,7 +92,9 @@ export function VocabularyAnalysisPanel({
     try {
       await action();
     } catch (failure) {
-      setError(parseVocabularyError(failure).message);
+      const message = parseVocabularyError(failure).message;
+      setError(message);
+      toast.error(t("filtersExtra.analysisFailed"), { description: message });
     } finally {
       setPending(false);
     }
@@ -100,44 +119,62 @@ export function VocabularyAnalysisPanel({
   const request = (mode: "full" | "new" | "resume"): void => {
     setError("");
     setProgress({ status: "preparing", requests: 0, processed: 0, remaining: 0 });
-    void emit(ANALYSIS_REQUEST_EVENT, { mode }).catch(() =>
-      setError("Не удалось запустить анализ"),
-    );
+    void emit(ANALYSIS_REQUEST_EVENT, { mode }).catch(() => {
+      const message = "Не удалось запустить анализ";
+      setError(message);
+      toast.error(t("filtersExtra.analysisFailed"), { description: message });
+    });
   };
-  const labels = {
-    idle: "ожидание",
-    preparing: "подготовка",
-    running: "анализ",
-    completed: "завершён",
-    paused: "можно продолжить",
-    cancelled: "отменён",
-    failed: "ошибка",
-    "needs-attention": "нужна проверка",
+  const statusText = progress
+    ? "Состояние: " +
+      STATUS_LABELS[progress.status] +
+      " · запросов: " +
+      progress.requests +
+      " · обработано: " +
+      progress.processed +
+      " · осталось пакетов: " +
+      progress.remaining
+    : state.lastJob
+      ? "Последний проход: " +
+        state.lastJob.requests +
+        " запросов, осталось пакетов: " +
+        state.lastJob.remainingSources
+      : "Анализ ещё не запускался";
+  const clearLearning = async (full: boolean): Promise<void> => {
+    await mutate(async () => {
+      await client.clearLearning(state.revision, full);
+      setConfirmation(null);
+      toast.success(t(full ? "filtersExtra.vocabularyReset" : "filtersExtra.learningCleared"));
+    });
   };
   return (
-    <div>
+    <div className="ui-tab">
       <FormSection title="Анализ истории">
-        <p>Предложения требуют вашей проверки. Обычная диктовка всегда имеет приоритет.</p>
+        <div className="ui-flat-block">
+          <p className="ui-dialog-note">
+            Предложения требуют вашей проверки. Обычная диктовка всегда имеет приоритет.
+          </p>
+        </div>
         <FormRow
           label="Текстовая модель"
           control={
-            <span>
+            <span className="ui-form-hint">
               {available && identity
-                ? identity.model + " · " + identity.endpointLabel
+                ? `${identity.model} · ${identity.endpointLabel}`
                 : "Не выбрана. Ручной словарь доступен."}
             </span>
           }
         />
         {identity?.remote && available && (
           <>
-            <p className="ui-callout">
-              Выбранному API будут переданы исходные расшифровки и текст до словаря из завершённой
-              обычной диктовки. Провайдер может взимать плату. До 20 запросов за ручной проход, до 3
-              за периодический.
-            </p>
             <FormRow
               label="Разрешить ручной анализ через этот API"
-              description={identity.endpointLabel + " · " + identity.model}
+              description={
+                "Выбранному API будут переданы исходные расшифровки и текст до словаря из завершённой обычной диктовки. Провайдер может взимать плату. До 20 запросов за ручной проход, до 3 за периодический. " +
+                identity.endpointLabel +
+                " · " +
+                identity.model
+              }
               control={
                 <Toggle
                   checked={manualConsent}
@@ -160,38 +197,20 @@ export function VocabularyAnalysisPanel({
           </>
         )}
         {available && identity && !identity.remote && !identity.managed && (
-          <p className="ui-callout">
-            Адресная отмена этого локального сервера не подтверждена. Доступен только ручной анализ;
-            после остановки сервер может продолжать вычисление.
-          </p>
+          <div className="ui-flat-block">
+            <p className="ui-dialog-note">
+              Адресная отмена этого локального сервера не подтверждена. Доступен только ручной
+              анализ; после остановки сервер может продолжать вычисление.
+            </p>
+          </div>
         )}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <Button
-            disabled={!available || !manualConsent || active || pending}
-            onClick={() => request("full")}
-          >
-            Вся история
-          </Button>
-          <Button
-            disabled={!available || !manualConsent || active || pending}
-            onClick={() => request("new")}
-          >
-            Новые записи
-          </Button>
-          <Button
-            disabled={!available || !manualConsent || active || pending}
-            onClick={() => request("resume")}
-          >
-            Продолжить
-          </Button>
-          {active && <Button onClick={() => void emit(ANALYSIS_CANCEL_EVENT)}>Остановить</Button>}
-        </div>
         <FormRow
           label="Периодический анализ"
           description="При 10 новых записях или оставшемся пакете, после 30 секунд простоя."
           control={
             <SelectMenu
               value={state.config.analysisSchedule}
+              ariaLabel="Периодический анализ"
               disabled={pending || (!periodicAvailable && state.config.analysisSchedule === "off")}
               options={[
                 { value: "off", label: "Выключен" },
@@ -212,66 +231,95 @@ export function VocabularyAnalysisPanel({
             />
           }
         />
-        <p aria-live="polite">
-          {progress
-            ? "Состояние: " +
-              labels[progress.status] +
-              " · запросов: " +
-              progress.requests +
-              " · обработано: " +
-              progress.processed +
-              " · осталось пакетов: " +
-              progress.remaining
-            : state.lastJob
-              ? "Последний проход: " +
-                state.lastJob.requests +
-                " запросов, осталось пакетов: " +
-                state.lastJob.remainingSources
-              : "Анализ ещё не запускался"}
-        </p>
-        {error && (
-          <p role="alert" className="ui-form-feedback ui-form-feedback--error">
-            {error}
+        <div className="ui-flat-block">
+          <div className="ui-flat-block__head">
+            {active ? <Spinner size={14} /> : null}
+            <span className="ui-flat-block__title">Состояние анализа</span>
+            {progress ? <Badge>{STATUS_LABELS[progress.status]}</Badge> : null}
+          </div>
+          <p className="ui-dialog-note" aria-live="polite">
+            {statusText}
           </p>
-        )}
-      </FormSection>
-      <FormSection title="Данные обучения">
-        <p>
-          Очистка удалит примеры, предложения, отклонения и прогресс. Утверждённый словарь
-          останется. Старую историю можно выбрать через «Вся история».
-        </p>
-        <div style={{ display: "flex", gap: 8 }}>
-          <Button disabled={pending} onClick={() => setConfirmation("learning")}>
-            Очистить обучение…
-          </Button>
-          <Button disabled={pending} onClick={() => setConfirmation("full")}>
-            Сбросить весь словарь…
-          </Button>
-        </div>
-        {confirmation && (
-          <div className="ui-callout" role="alert">
-            <p>
-              {confirmation === "full"
-                ? "Удалить все термины, замены, примеры и согласия? Применение и расписание выключатся. История и статистика сохранятся."
-                : "Удалить данные обучения? Утверждённые термины и замены сохранятся."}
-            </p>
+          <div className="ui-section-actions">
             <Button
-              disabled={pending}
-              onClick={() =>
-                void mutate(async () => {
-                  await client.clearLearning(state.revision, confirmation === "full");
-                  setConfirmation(null);
-                })
-              }
+              disabled={!available || !manualConsent || active || pending}
+              onClick={() => request("full")}
             >
-              Подтвердить удаление
+              Вся история
             </Button>
-            <Button disabled={pending} onClick={() => setConfirmation(null)}>
-              Отмена
+            <Button
+              disabled={!available || !manualConsent || active || pending}
+              onClick={() => request("new")}
+            >
+              Новые записи
             </Button>
+            <Button
+              disabled={!available || !manualConsent || active || pending}
+              onClick={() => request("resume")}
+            >
+              Продолжить
+            </Button>
+            {active && <Button onClick={() => void emit(ANALYSIS_CANCEL_EVENT)}>Остановить</Button>}
+          </div>
+        </div>
+        {error && (
+          <div className="ui-callout ui-callout--error" role="alert">
+            {error}
           </div>
         )}
       </FormSection>
+
+      <FormSection
+        title="Данные обучения"
+        footer="Очистка удалит примеры, предложения, отклонения и прогресс. Утверждённый словарь останется. Старую историю можно выбрать через «Вся история»."
+      >
+        <div className="ui-flat-block">
+          <div className="ui-section-actions">
+            <Button
+              className="ui-section-actions__leading"
+              disabled={pending}
+              onClick={() => setConfirmation("learning")}
+            >
+              Очистить обучение…
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={pending}
+              onClick={() => setConfirmation("full")}
+            >
+              Сбросить весь словарь…
+            </Button>
+          </div>
+        </div>
+      </FormSection>
+
+      <VocabularyDialog
+        open={Boolean(confirmation)}
+        onOpenChange={(next) => {
+          if (!next) setConfirmation(null);
+        }}
+        title={confirmation === "full" ? "Сбросить весь словарь?" : "Очистить данные обучения?"}
+        description={
+          confirmation === "full"
+            ? "Удалить все термины, замены, примеры и согласия? Применение и расписание выключатся. История и статистика сохранятся."
+            : "Удалить данные обучения? Утверждённые термины и замены сохранятся."
+        }
+      >
+        <div className="ui-dialog-actions">
+          <Button disabled={pending} onClick={() => setConfirmation(null)}>
+            Отмена
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={pending}
+            onClick={() => {
+              if (confirmation) void clearLearning(confirmation === "full");
+            }}
+          >
+            Подтвердить удаление
+          </Button>
+        </div>
+      </VocabularyDialog>
     </div>
   );
 }

@@ -1,0 +1,644 @@
+/*
+ * Notch island and floating pill.
+ *
+ * Geometry (width, height, ear widths) is computed in
+ * src/windows/widget/island/islandLayout.ts and the macOS frame comes from
+ * src-tauri/src/notch.rs. This file paints only: a seamless black extension of
+ * the notch, hairline edges, Geist Mono timer, five live level bars and the
+ * short content crossfade. No gradients, no glass, no decorative shadows.
+ */
+
+.talkee-island {
+  --island-bg: #000;
+  --island-edge: rgba(255, 255, 255, 0.11);
+  --island-edge-top: rgba(255, 255, 255, 0.05);
+  --island-label: rgba(255, 255, 255, 0.94);
+  --island-label-2: rgba(255, 255, 255, 0.6);
+  --island-red: #ff453a;
+  --island-green: #46a758;
+  --island-control: rgba(255, 255, 255, 0.06);
+  --island-control-hover: rgba(255, 255, 255, 0.13);
+  --island-control-edge: rgba(255, 255, 255, 0.13);
+
+  position: fixed;
+  inset: 0;
+  background: transparent;
+  pointer-events: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Embedded demo (settings preview) sits inside a simulated screen, not the viewport. */
+.talkee-island--embedded {
+  position: absolute;
+  inset: 0;
+}
+
+.talkee-island__shell {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  overflow: hidden;
+  border: 1px solid var(--island-edge);
+  border-top-color: var(--island-edge-top);
+  border-radius: 0 0 14px 14px;
+  background: var(--island-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.talkee-island__ear {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0 8px;
+  color: var(--island-label);
+}
+
+.talkee-island__ear--left {
+  left: 0;
+}
+
+.talkee-island__ear--right {
+  right: 0;
+}
+
+/* The keyed child remounts on every state change: short fade + blur, no jump. */
+.talkee-island .island-slot-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  animation: island-content-in 190ms var(--ease-standard) both;
+}
+
+@keyframes island-content-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    transform: translateY(2px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0) scale(1);
+  }
+}
+
+.talkee-island__dot {
+  position: relative;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--island-red);
+}
+
+.talkee-island__dot::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 1px solid rgba(255, 69, 58, 0.3);
+  border-radius: 50%;
+  animation: island-dot-ring 2.2s ease-out infinite;
+}
+
+@keyframes island-dot-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.72);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+}
+
+.talkee-island__timer {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.005em;
+  line-height: 1;
+  color: var(--island-label);
+}
+
+.talkee-island__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+
+.talkee-island .island-level-bar {
+  display: block;
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--island-label);
+  transform-origin: bottom center;
+  transition: transform 90ms ease-out;
+}
+
+.talkee-island__pulse {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.07);
+  animation: island-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes island-pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.talkee-island__cleanup {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.talkee-island__check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--island-green);
+  animation: island-check-in 220ms var(--ease-standard) both;
+}
+
+@keyframes island-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.talkee-island__action {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--island-control-edge);
+  border-radius: 999px;
+  background: var(--island-control);
+  color: rgba(255, 255, 255, 0.82);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 140ms var(--ease-standard);
+}
+
+.talkee-island__action:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--island-control-hover);
+  color: #fff;
+}
+
+.talkee-island__action:active {
+  transform: scale(0.94);
+}
+
+.talkee-island__action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.talkee-island__action--icon {
+  width: 22px;
+  padding: 0;
+}
+
+.talkee-island__action--primary {
+  border-color: #fff;
+  background: #fff;
+  color: #000;
+}
+
+.talkee-island__action--primary:hover {
+  border-color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.9);
+  color: #000;
+}
+
+.talkee-island__action--static {
+  pointer-events: none;
+  cursor: default;
+}
+
+.talkee-island__call {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  line-height: 1;
+  color: var(--island-label-2);
+}
+
+.talkee-island__notice {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: island-notice-in 220ms var(--ease-standard) both;
+}
+
+@keyframes island-notice-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+.talkee-island__notice-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.talkee-island__notice-mark {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin-top: 5.5px;
+  border-radius: 50%;
+  background: var(--island-red);
+}
+
+.talkee-island__notice-mark--info {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.talkee-island__notice-text {
+  margin: 0;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--island-label);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+  line-height: 16px;
+}
+
+.talkee-island__notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.talkee-island__ticker {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  height: 18px;
+}
+
+/* ── Settings preview: a simulated screen with a real-size notch ─────────── */
+
+.island-demo {
+  display: flex;
+  flex-direction: column;
+}
+
+.island-demo__stage {
+  position: relative;
+  height: 92px;
+  overflow: hidden;
+  border-top: 1px solid var(--separator);
+  border-bottom: 1px solid var(--separator);
+  /* A simulated screen, not a product surface: it needs contrast with the black island. */
+  background: light-dark(#ededed, #232323);
+}
+
+.island-demo__stage--pill {
+  display: grid;
+  place-items: center;
+}
+
+.island-demo__pill {
+  pointer-events: none;
+}
+
+.island-demo__pill-done {
+  position: relative;
+  width: 74px;
+  height: 22px;
+}
+
+.island-demo__notch {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 0 0 7px 7px;
+  background: #000;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.island-demo__island {
+  pointer-events: none;
+}
+
+.island-demo__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.island-demo__caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--label-2);
+  font-size: var(--fs-caption);
+  line-height: 1.2;
+}
+
+.island-demo__caption-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--label-3);
+}
+
+.island-demo__caption-sep {
+  color: var(--label-3);
+}
+
+.island-demo__caption-dot[data-state="recording"] {
+  background: #ff453a;
+}
+
+.island-demo__caption-dot[data-state="processing"] {
+  background: var(--label-2);
+}
+
+.island-demo__caption-dot[data-state="done"] {
+  background: var(--success);
+}
+
+/* The demo has no microphone: bars breathe on the compositor. */
+.talkee-island .island-level-bar--demo {
+  animation: island-demo-level 1.1s ease-in-out infinite;
+}
+
+.talkee-island .island-level-bar--demo:nth-child(2) {
+  animation-delay: 60ms;
+}
+
+.talkee-island .island-level-bar--demo:nth-child(3) {
+  animation-delay: 120ms;
+}
+
+.talkee-island .island-level-bar--demo:nth-child(4) {
+  animation-delay: 180ms;
+}
+
+.talkee-island .island-level-bar--demo:nth-child(5) {
+  animation-delay: 240ms;
+}
+
+@keyframes island-demo-level {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(0.95);
+  }
+}
+
+/* ── Floating pill: the same surface, one size down ──────────────────────── */
+
+.talkee-pill .flow-recording-widget {
+  background: #0a0a0a;
+  border: 1px solid #262626;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: pill-state-in 180ms var(--ease-standard) both;
+}
+
+.talkee-pill .flow-recording-widget.is-recording,
+.talkee-pill .flow-recording-widget.is-long {
+  border-color: #333;
+}
+
+.talkee-pill .flow-recording-widget.is-processing {
+  background: #0a0a0a;
+  border-color: #2a2a2a;
+}
+
+.talkee-pill .flow-widget-long-mark {
+  background: #ff453a;
+}
+
+.talkee-pill .widget-paste-done {
+  background: #0a0a0a;
+  border: 1px solid #262626;
+  color: #46a758;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: pill-state-in 180ms var(--ease-standard) both;
+}
+
+.talkee-pill .widget-paste-done svg {
+  animation: island-check-in 220ms var(--ease-standard) both;
+}
+
+.talkee-pill .flow-recording-widget.is-processing svg {
+  animation: pill-processing 1.8s ease-in-out infinite;
+}
+
+.talkee-pill .pill-ticker {
+  border: 1px solid #262626;
+  background: #0a0a0a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.talkee-pill .pill-bubble {
+  border: 1px solid #262626;
+}
+
+@keyframes pill-state-in {
+  from {
+    opacity: 0.65;
+    filter: blur(2px);
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+
+@keyframes pill-processing {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .talkee-island__notice,
+  .talkee-island__check,
+  .talkee-island__pulse,
+  .talkee-island__dot::after,
+  .talkee-pill .flow-recording-widget,
+  .talkee-pill .widget-paste-done,
+  .talkee-island .island-slot-content,
+  .talkee-island .island-level-bar--demo,
+  .talkee-pill .widget-paste-done svg,
+  .talkee-pill .flow-recording-widget.is-processing svg {
+    animation: none;
+  }
+
+  .talkee-island .island-level-bar {
+    transition: none;
+  }
+}
+
+/* ── Settings demo: text display mode ─────────────────── */
+
+.island-demo__stage--window {
+  height: 108px;
+}
+
+.island-demo__stage--pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.island-demo__text-window {
+  width: min(300px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 7px 10px 8px;
+  border: 1px solid var(--separator);
+  border-radius: 9px;
+  background: var(--control-bg);
+  color: var(--label);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+  text-align: left;
+}
+
+.island-demo__text-window--island {
+  position: absolute;
+  top: 42px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+}
+
+.island-demo__text-window--inline {
+  position: static;
+}
+
+.island-demo__text-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+  color: var(--label-3);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.2;
+}
+
+.island-demo__text-window p {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--label-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.island-demo__pill-ticker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 240px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 13px;
+  overflow: hidden;
+  border: 1px solid #262626;
+  border-radius: 999px;
+  background: #0a0a0a;
+  color: #fff;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.06) inset,
+    0 8px 22px rgba(0, 0, 0, 0.38);
+}
+
+.island-demo__pill-ticker > :last-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.island-demo__pill-live {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #ff453a;
+}

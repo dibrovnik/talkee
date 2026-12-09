@@ -1,3 +1,4 @@
+import * as AnimateSlider from "@animate-ui/react/primitives/radix-ui/slider";
 import type { CSSProperties, ReactElement } from "react";
 
 export interface SliderProps {
@@ -15,6 +16,10 @@ export interface SliderProps {
   style?: CSSProperties;
 }
 
+/**
+ * Animate UI slider: the Radix thumb stretches while dragged and the range
+ * indicator follows on a spring.
+ */
 export function Slider({
   value,
   onChange,
@@ -29,22 +34,26 @@ export function Slider({
   style,
 }: SliderProps): ReactElement {
   return (
-    <input
+    <AnimateSlider.Root
       id={id}
-      type="range"
       className={["ui-slider", className ?? ""].filter(Boolean).join(" ")}
       style={style}
-      value={value}
+      value={[value]}
       min={min}
       max={max}
       step={step}
       disabled={disabled}
       aria-label={ariaLabel}
-      onChange={(event) => onChange(Number(event.target.value))}
-      onPointerUp={onCommit ? () => onCommit() : undefined}
-      onPointerCancel={onCommit ? () => onCommit() : undefined}
-      onKeyUp={onCommit ? () => onCommit() : undefined}
-      onBlur={onCommit ? () => onCommit() : undefined}
-    />
+      onValueChange={(next) => {
+        const first = next[0];
+        if (typeof first === "number") onChange(first);
+      }}
+      onValueCommit={() => onCommit?.()}
+    >
+      <AnimateSlider.Track className="ui-slider__track">
+        <AnimateSlider.Range className="ui-slider__range" />
+      </AnimateSlider.Track>
+      <AnimateSlider.Thumb className="ui-slider__thumb" />
+    </AnimateSlider.Root>
   );
 }

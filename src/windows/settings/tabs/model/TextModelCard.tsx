@@ -1,17 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 
-import { ModelCardDisclosureButton } from "../../../../components/ModelCardDisclosureButton";
 import { useI18n } from "../../../../lib/i18n";
-import { IconBolt } from "../../../../lib/icons";
+import { IconBolt, IconCheck } from "../../../../lib/icons";
 import { resolveTextProcessingMode } from "../../../../lib/modelMode";
 import type { AppSettings } from "../../../../lib/store";
 import { Badge } from "../../../../ui/Badge";
 import { Button } from "../../../../ui/Button";
-import { PopUpButton } from "../../../../ui/PopUpButton";
 import { SecureField } from "../../../../ui/SecureField";
+import { SelectMenu } from "../../../../ui/SelectMenu";
 import { Spinner } from "../../../../ui/Spinner";
 import { TextField } from "../../../../ui/TextField";
+import { toast } from "../../../../ui/toast";
 import {
   type AdapterTestStatus,
   CUSTOM_API_MODEL_VALUE,
@@ -21,6 +21,11 @@ import {
   type TextModelPreset,
 } from "../settingsTabsTypes";
 
+/**
+ * API text-processing rows for the "Обработка текста" surface. A plain field
+ * list separated by hairlines — the section itself owns the border, so this is
+ * never a card inside a card.
+ */
 function TextModelCard({
   settings,
   update,
@@ -29,7 +34,6 @@ function TextModelCard({
   update: (patch: Partial<AppSettings>) => void;
 }) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
   const [testState, setTestState] = useState<{
     status: AdapterTestStatus;
     message: string;
@@ -38,8 +42,8 @@ function TextModelCard({
   const model = (settings.llmModel || "").trim();
   const apiKey = (settings.llmApiKey || settings.apiKey || "").trim();
   const isLocalEndpoint = /127\.0\.0\.1|localhost/i.test(endpoint);
-  // The text-processing mode is decided by the text endpoint alone: this card is
-  // the API branch and never inherits the recognition mode.
+  // The text-processing mode is decided by the text endpoint alone: these rows
+  // are the API branch and never inherit the recognition mode.
   const apiTextActive = resolveTextProcessingMode(settings) === "api";
   const hasSelectedModel = Boolean(model) && model.toLowerCase() !== "none";
   const configured = hasSelectedModel && (isLocalEndpoint || Boolean(apiKey));
@@ -51,20 +55,20 @@ function TextModelCard({
   const presetSelectValue = activePreset?.id ?? CUSTOM_TEXT_PRESET_VALUE;
   const statusLabel =
     testState.status === "testing"
-      ? t("models.textModel.statusTesting")
+      ? t("modelsExtra.api.action.testing")
       : testState.status === "error"
-        ? t("models.textModel.statusError")
+        ? t("modelsExtra.text.statusError")
         : configured
-          ? t("models.textModel.statusSet")
-          : t("models.textModel.statusUnset");
-  const statusColor =
+          ? t("modelsExtra.text.statusSet")
+          : t("modelsExtra.text.statusUnset");
+  const statusVariant =
     testState.status === "error"
-      ? "var(--error-bright)"
+      ? "danger"
       : configured || testState.status === "success"
-        ? "var(--success-bright)"
-        : "var(--label-3)";
-  // Editing a custom text model means it's no longer the bundled local runtime, so
-  // drop the marker that tells summary to auto-start the sidecar.
+        ? "success"
+        : "neutral";
+  // Editing a custom text model means it's no longer the bundled local runtime,
+  // so drop the marker that tells summary to auto-start the sidecar.
   const editField = (patch: Partial<AppSettings>) => {
     setTestState({ status: "idle", message: "" });
     update({ ...patch, llmLocalModelId: "" });
@@ -76,24 +80,21 @@ function TextModelCard({
   };
   const testTextModel = async (): Promise<void> => {
     if (!hasSelectedModel) {
-      setTestState({
-        status: "error",
-        message: t("models.textModel.needModel"),
+      setTestState({ status: "error", message: t("modelsExtra.text.needModel") });
+      toast.error(t("modelsExtra.text.testFailed"), {
+        description: t("modelsExtra.text.needModel"),
       });
       return;
     }
     if (!isLocalEndpoint && !apiKey) {
-      setTestState({
-        status: "error",
-        message: t("models.textModel.needApiKey"),
+      setTestState({ status: "error", message: t("modelsExtra.text.needKey") });
+      toast.error(t("modelsExtra.text.testFailed"), {
+        description: t("modelsExtra.text.needKey"),
       });
       return;
     }
 
-    setTestState({
-      status: "testing",
-      message: t("models.connection.testing"),
-    });
+    setTestState({ status: "testing", message: t("modelsExtra.api.action.testing") });
     try {
       await invoke<{ result: string }>("process_text", {
         req: {
@@ -106,85 +107,83 @@ function TextModelCard({
           api_key: apiKey || null,
         },
       });
-      setTestState({
-        status: "success",
-        message: t("models.textModel.testSuccess"),
-      });
+      setTestState({ status: "success", message: t("modelsExtra.text.testOk") });
+      toast.success(t("modelsExtra.text.testOk"));
     } catch (error) {
-      setTestState({
-        status: "error",
-        message: error instanceof Error ? error.message : String(error),
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      setTestState({ status: "error", message });
+      toast.error(t("modelsExtra.text.testFailed"), { description: message });
     }
   };
+
   return (
-    <div className="ui-model-card">
-      <div className="ui-model-card__head">
-        <div className="ui-model-card__main">
-          <div className="ui-model-card__titlebar">
-            <div className="ui-model-card__title">{t("models.textModel.title")}</div>
-            <Badge className="ui-model-card__state" style={{ color: statusColor }}>
-              {statusLabel}
-            </Badge>
-          </div>
-          <div className="ui-model-card__body">
-            <div className="ui-model-card__desc">{t("models.textModel.desc")}</div>
-            {!apiTextActive && (
-              <div className="ui-model-card__hint">{t("models.textSection.apiInactiveHint")}</div>
-            )}
-          </div>
-          <ModelCardDisclosureButton
-            expanded={expanded}
-            onToggle={() => setExpanded((value) => !value)}
-            label={t(expanded ? "mainTab.collapse" : "mainTab.expand")}
-          />
+    <div className="models-subsection">
+      <div className="models-subsection__head">
+        <div className="models-subsection__title-block">
+          <div className="models-subsection__title">{t("modelsExtra.text.apiTitle")}</div>
+          <div className="models-subsection__desc">{t("modelsExtra.text.apiDesc")}</div>
         </div>
+        <Badge variant={statusVariant}>{statusLabel}</Badge>
       </div>
 
-      {expanded && (
-        <div className="ui-model-card__detail">
-          <div className="ui-model-card__field">
-            <div className="ui-model-card__field-label">{t("models.textModel.presetLabel")}</div>
-            <div className="ui-model-card__field-control">
-              <PopUpButton
-                value={presetSelectValue}
-                options={[
-                  ...TEXT_MODEL_PRESETS.map((preset) => ({
-                    value: preset.id,
-                    label: preset.recommended
-                      ? `${preset.label} · ${t("models.local.recommendedBadge")}`
-                      : preset.label,
-                  })),
-                  {
-                    value: CUSTOM_TEXT_PRESET_VALUE,
-                    label: t("models.textModel.customPreset"),
-                  },
-                ]}
-                onChange={(value) => {
-                  const preset = TEXT_MODEL_PRESETS.find((candidate) => candidate.id === value);
-                  if (preset) applyTextPreset(preset);
-                }}
-                ariaLabel={t("models.textModel.presetLabel")}
-              />
-              {activePreset?.nonThinking && (
-                <div className="ui-model-card__hint">{t("models.textModel.nonThinkingHint")}</div>
-              )}
-            </div>
+      {!apiTextActive ? (
+        <div className="models-note models-subsection__note">{t("modelsExtra.text.inactive")}</div>
+      ) : null}
+
+      {testState.status === "error" && testState.message ? (
+        <div role="alert" className="models-note models-note--error models-subsection__note">
+          {testState.message}
+        </div>
+      ) : null}
+
+      <div className="models-form-rows">
+        <div className="models-form-row">
+          <span className="models-field__label">{t("modelsExtra.text.preset")}</span>
+          <div className="models-field__control">
+            <SelectMenu
+              value={presetSelectValue}
+              options={[
+                ...TEXT_MODEL_PRESETS.map((preset) => ({
+                  value: preset.id,
+                  label: preset.recommended
+                    ? `${preset.label} · ${t("modelsExtra.local.recommended")}`
+                    : preset.label,
+                })),
+                {
+                  value: CUSTOM_TEXT_PRESET_VALUE,
+                  label: t("modelsExtra.text.customPreset"),
+                },
+              ]}
+              onChange={(value) => {
+                const preset = TEXT_MODEL_PRESETS.find((candidate) => candidate.id === value);
+                if (preset) applyTextPreset(preset);
+              }}
+              ariaLabel={t("modelsExtra.text.preset")}
+            />
+            {activePreset?.nonThinking ? (
+              <span className="models-field__hint">{t("modelsExtra.text.nonThinking")}</span>
+            ) : null}
           </div>
-          <div className="ui-model-card__field">
-            <div className="ui-model-card__field-label">{t("models.field.apiKey")}</div>
+        </div>
+
+        <div className="models-form-row">
+          <span className="models-field__label">{t("modelsExtra.text.key")}</span>
+          <div className="models-field__control">
             <SecureField
               value={settings.llmApiKey}
-              onChange={(e) => editField({ llmApiKey: e.target.value })}
+              onChange={(event) => editField({ llmApiKey: event.target.value })}
               placeholder={t("models.textModel.apiKeyPlaceholder")}
               spellCheck={false}
               className="ui-textfield--mono"
             />
           </div>
-          <div className="ui-model-card__field">
-            <div className="ui-model-card__field-label">{t("models.field.model")}</div>
-            <div className="ui-model-card__field-control">
-              <PopUpButton
+        </div>
+
+        <div className="models-form-row">
+          <span className="models-field__label">{t("modelsExtra.text.model")}</span>
+          <div className="models-field__control">
+            <div className="models-field__stack">
+              <SelectMenu
                 value={modelSelectValue}
                 options={[
                   ...TEXT_MODEL_OPTIONS.map((modelOption) => ({
@@ -193,7 +192,7 @@ function TextModelCard({
                   })),
                   {
                     value: CUSTOM_API_MODEL_VALUE,
-                    label: t("models.field.customModel"),
+                    label: t("modelsExtra.text.customModel"),
                   },
                 ]}
                 onChange={(value) =>
@@ -201,9 +200,9 @@ function TextModelCard({
                     llmModel: value === CUSTOM_API_MODEL_VALUE ? "" : value,
                   })
                 }
-                ariaLabel={t("models.field.model")}
+                ariaLabel={t("modelsExtra.text.model")}
               />
-              {modelSelectValue === CUSTOM_API_MODEL_VALUE && (
+              {modelSelectValue === CUSTOM_API_MODEL_VALUE ? (
                 <TextField
                   value={settings.llmModel}
                   onChange={(event) => editField({ llmModel: event.currentTarget.value })}
@@ -212,15 +211,18 @@ function TextModelCard({
                   spellCheck={false}
                   className="ui-textfield--mono"
                 />
-              )}
+              ) : null}
             </div>
           </div>
-          <div className="ui-model-card__field">
-            <div className="ui-model-card__field-label">{t("models.field.host")}</div>
+        </div>
+
+        <div className="models-form-row">
+          <span className="models-field__label">{t("modelsExtra.text.endpoint")}</span>
+          <div className="models-field__control">
             <TextField
               type="url"
               value={settings.llmEndpoint}
-              onChange={(e) => editField({ llmEndpoint: e.target.value })}
+              onChange={(event) => editField({ llmEndpoint: event.target.value })}
               placeholder="https://api.openai.com/v1 · http://127.0.0.1:2455/v1"
               spellCheck={false}
               className="ui-textfield--mono"
@@ -230,10 +232,20 @@ function TextModelCard({
                 {t("models.common.reset")}
               </Button>
             ) : (
-              <div className="ui-model-card__hint">{t("models.common.optional")}</div>
+              <span className="models-field__hint">{t("modelsExtra.text.hostHint")}</span>
             )}
           </div>
-          <div className="ui-model-card__actions">
+        </div>
+
+        <div className="models-form-row models-form-row--actions">
+          <span className="models-field__label" aria-hidden="true" />
+          <div className="models-actions">
+            {testState.status === "success" ? (
+              <span className="models-status-note models-actions__leading">
+                <IconCheck size={14} stroke={2.5} aria-hidden="true" />
+                {t("modelsExtra.text.statusSet")}
+              </span>
+            ) : null}
             <Button
               variant="primary"
               onClick={() => void testTextModel()}
@@ -242,18 +254,18 @@ function TextModelCard({
               {testState.status === "testing" ? (
                 <>
                   <Spinner size={14} />
-                  {t("models.test.checking")}
+                  {t("modelsExtra.api.action.testing")}
                 </>
               ) : (
                 <>
                   <IconBolt size={14} stroke={2.2} />
-                  {t("models.textModel.testButton")}
+                  {t("modelsExtra.text.test")}
                 </>
               )}
             </Button>
           </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement, ReactNode, Ref } from "react";
 
 import type { Icon } from "../lib/icons";
 
@@ -9,6 +9,7 @@ export interface SidebarItemProps {
   dimmed?: boolean;
   onClick?: () => void;
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function SidebarItem({
@@ -18,6 +19,7 @@ export function SidebarItem({
   dimmed,
   onClick,
   className,
+  ref,
 }: SidebarItemProps): ReactElement {
   const classes = [
     "ui-sidebar-item",
@@ -30,6 +32,7 @@ export function SidebarItem({
 
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
       aria-current={active ? "page" : undefined}

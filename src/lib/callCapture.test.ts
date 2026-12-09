@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { buildCallLiveSpeakerTranscript, formatCallLiveTranscript } from "./callCapture";
+import {
+  buildCallLiveSpeakerTranscript,
+  formatCallLiveTranscript,
+  resolveCallFinalSettings,
+} from "./callCapture";
+import { DEFAULT_SETTINGS } from "./store";
 
 describe("call live transcript", () => {
   test("keeps microphone and system speech in separate readable blocks", () => {
@@ -47,6 +52,58 @@ describe("call live transcript", () => {
         text: "Вас хорошо слышно",
       },
     ]);
+  });
+});
+
+describe("call final model preference", () => {
+  const localStreamingSettings = {
+    ...DEFAULT_SETTINGS,
+    provider: "custom" as const,
+    whisperEndpoint: "http://127.0.0.1:8000",
+    whisperModel: "nvidia/nemotron-3.5-asr-streaming-0.6b",
+    language: "ru",
+  };
+
+  test("uses an installed Russian batch model for the final transcript", () => {
+    const effective = resolveCallFinalSettings({
+      ...localStreamingSettings,
+      localModels: {
+        "gigaam-v3-e2e-rnnt": { status: "downloaded" },
+      },
+    });
+
+    expect(effective.whisperModel).toBe("ai-sage/GigaAM-v3");
+  });
+
+  test("keeps the selected streaming model when no stronger batch model is installed", () => {
+    const effective = resolveCallFinalSettings(localStreamingSettings);
+
+    expect(effective.whisperModel).toBe("nvidia/nemotron-3.5-asr-streaming-0.6b");
+  });
+
+  test("does not apply the Russian batch model to another recognition language", () => {
+    const effective = resolveCallFinalSettings({
+      ...localStreamingSettings,
+      language: "en",
+      localModels: {
+        "gigaam-v3-e2e-rnnt": { status: "downloaded" },
+      },
+    });
+
+    expect(effective.whisperModel).toBe("nvidia/nemotron-3.5-asr-streaming-0.6b");
+  });
+
+  test("respects an explicitly selected batch model", () => {
+    const effective = resolveCallFinalSettings({
+      ...localStreamingSettings,
+      whisperModel: "ai-sage/GigaAM-v3",
+      localModels: {
+        "gigaam-v3-e2e-rnnt": { status: "downloaded" },
+        "whisper-large-v3-turbo": { status: "downloaded" },
+      },
+    });
+
+    expect(effective.whisperModel).toBe("ai-sage/GigaAM-v3");
   });
 });
 

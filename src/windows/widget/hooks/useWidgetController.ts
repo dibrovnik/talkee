@@ -60,6 +60,7 @@ import { useWidgetRecording } from "./useWidgetRecording";
 
 interface WidgetControllerOptions {
   onVoiceRecordingProcessing?: () => void;
+  onPasted?: () => void;
   onVoiceRecordingStart?: () => void;
   onVoiceRecordingStartFailed?: () => void;
 }
@@ -89,6 +90,7 @@ export function resolveCleanupIndicator(
 
 export function useWidgetController({
   onVoiceRecordingProcessing,
+  onPasted,
   onVoiceRecordingStart,
   onVoiceRecordingStartFailed,
 }: WidgetControllerOptions = {}): WidgetControllerState {
@@ -642,6 +644,7 @@ export function useWidgetController({
     hideNotice,
     stopAndProcessRef,
     onRecordingProcessing: onVoiceRecordingProcessing,
+    onPasted,
     onRecordingStart: onVoiceRecordingStart,
     onCleanupChoice: setRecordingCleanupEnabled,
     onRecordingStartFailed: onVoiceRecordingStartFailed,

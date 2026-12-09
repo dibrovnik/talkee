@@ -1,9 +1,13 @@
+import { Collapsible } from "@animate-ui/react/primitives/radix-ui/collapsible";
+import * as AnimateDialog from "@animate-ui/react/primitives/radix-ui/dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { JSX } from "react";
 import { useEffect, useRef, useState } from "react";
+import "../../../styles/filters.css";
+import { MarkdownText } from "../../../components/MarkdownText";
 import { SpeakerNameInput } from "../../../components/SpeakerNameInput";
 import { SummaryModal } from "../../../components/SummaryModal";
 import {
@@ -30,6 +34,7 @@ import { type TFunc, useI18n } from "../../../lib/i18n";
 import {
   IconAlertCircle,
   IconCheck,
+  IconChevronDown,
   IconClipboard,
   IconFileMusic,
   IconListCheck,
@@ -47,10 +52,20 @@ import {
 } from "../../../lib/store";
 import { isSummaryAvailable } from "../../../lib/summarize";
 import { formatErrorMessage } from "../../../lib/utils";
+import { Badge } from "../../../ui/Badge";
 import { Button } from "../../../ui/Button";
+import {
+  quickDialogExit,
+  quickDialogTransition,
+  quickOverlayTransition,
+} from "../../../ui/dialogMotion";
+import { FormRow } from "../../../ui/FormRow";
+import { FormSection } from "../../../ui/FormSection";
 import { ProgressBar } from "../../../ui/ProgressBar";
 import { Spinner } from "../../../ui/Spinner";
 import { Toggle } from "../../../ui/Toggle";
+import { Tooltip } from "../../../ui/Tooltip";
+import { toast } from "../../../ui/toast";
 
 type ProcessingState = "idle" | "queued" | FileTranscriptionStatus | "error";
 type SpeakerSetupIntent = "toggle" | "process";
@@ -347,6 +362,8 @@ export function FileTranscriptionTab({
   const speakerDiarizationToggleRunRef = useRef(0);
   const settingsRef = useRef<AppSettings | null>(null);
   const repairJobsRef = useRef(new Set<string>());
+  const notifiedJobsRef = useRef(new Set<string>());
+  const jobStatesRef = useRef(new Map<string, FileJobSnapshot["state"]>());
   const processFilePathRef = useRef<(filePath: string) => Promise<void>>(async () => {});
   const [displayNow, setDisplayNow] = useState(Date.now());
   const [jobs, setJobs] = useState<FileJobSnapshot[]>([]);
@@ -677,6 +694,32 @@ export function FileTranscriptionTab({
         setSpeakerSetupModalOpen(true);
       }
     }
+
+    if (
+      job.state === "completed" &&
+      job.result &&
+      !notifiedJobsRef.current.has(job.request.jobId)
+    ) {
+      const previousState = jobStatesRef.current.get(job.request.jobId);
+      if (previousState && previousState !== "completed") {
+        notifiedJobsRef.current.add(job.request.jobId);
+        toast.success(t("filtersExtra.transcriptionDone"), {
+          description: fileNameFromPath(job.request.filePath),
+        });
+      }
+    }
+
+    if (job.state === "failed" && !notifiedJobsRef.current.has(job.request.jobId)) {
+      const previousState = jobStatesRef.current.get(job.request.jobId);
+      if (previousState && previousState !== "failed") {
+        notifiedJobsRef.current.add(job.request.jobId);
+        toast.error(t("filtersExtra.transcriptionFailed"), {
+          description: job.error || fileNameFromPath(job.request.filePath),
+        });
+      }
+    }
+
+    jobStatesRef.current.set(job.request.jobId, job.state);
   }, [jobs, selectedJobId, focusedEntryId]);
 
   /**
@@ -712,6 +755,7 @@ export function FileTranscriptionTab({
       const jobId = crypto.randomUUID();
       setSelectedJobId(jobId);
       setStatus("queued");
+      jobStatesRef.current.set(jobId, "queued");
       await startFileJob({
         jobId,
         filePath,
@@ -742,6 +786,11 @@ export function FileTranscriptionTab({
         }),
       );
       setStatus("error");
+      toast.error(t("filtersExtra.transcriptionFailed"), {
+        description: toFileTranscriptionErrorMessage(caughtError, {
+          settings: settingsRef.current,
+        }),
+      });
     }
   };
 
@@ -809,15 +858,25 @@ export function FileTranscriptionTab({
     } catch (caughtError) {
       setError(toFileTranscriptionErrorMessage(caughtError));
       setStatus("error");
+      toast.error(t("filtersExtra.transcriptionFailed"), {
+        description: toFileTranscriptionErrorMessage(caughtError),
+      });
     }
   };
 
   const copyResult = async (): Promise<void> => {
     if (!resultEntry?.cleaned) return;
 
-    await navigator.clipboard.writeText(resultEntry.cleaned);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(resultEntry.cleaned);
+      setCopied(true);
+      toast.success(t("fileTab.result.copied"));
+      setTimeout(() => setCopied(false), 1500);
+    } catch (caughtError) {
+      toast.error(t("mainTab.copyFailed"), {
+        description: formatErrorMessage(caughtError),
+      });
+    }
   };
 
   const installSpeakerSetup = async (): Promise<void> => {
@@ -916,6 +975,7 @@ export function FileTranscriptionTab({
       setSpeakerSetupForceRepair(false);
       setSpeakerDiarization(true);
       await saveSettings({ fileSpeakerDiarization: true });
+      toast.success(t("filtersExtra.speakerSetupDone"));
 
       if (speakerSetupIntent === "toggle") {
         setSpeakerSetupIntent(null);
@@ -930,7 +990,9 @@ export function FileTranscriptionTab({
       }
       setSpeakerSetupIntent(null);
     } catch (caughtError) {
-      setSpeakerSetupError(toSpeakerSetupErrorMessage(caughtError, t, settingsRef.current));
+      const message = toSpeakerSetupErrorMessage(caughtError, t, settingsRef.current);
+      setSpeakerSetupError(message);
+      toast.error(t("filtersExtra.speakerSetupFailed"), { description: message });
     } finally {
       setSpeakerSetupInstalling(false);
     }
@@ -1069,39 +1131,92 @@ export function FileTranscriptionTab({
 
       {jobs.length > 0 && (
         <section
+          className="ui-panel"
           aria-label={t("fileTab.queue.aria", { count: String(jobs.length) })}
-          style={{ display: "grid", gap: 8, marginBottom: 16 }}
         >
-          <div className="ui-section-row__title">{t("fileTab.queue.title")}</div>
-          {jobs.map((job) => (
-            <div
-              key={job.request.jobId}
-              style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
-            >
-              <Button
-                variant={selectedJobId === job.request.jobId ? "primary" : "default"}
-                aria-current={selectedJobId === job.request.jobId ? "true" : undefined}
-                onClick={() => {
-                  resetResult();
-                  setSelectedJobId(job.request.jobId);
-                }}
-              >
-                {fileNameFromPath(job.request.filePath)} · {t(`fileTab.queue.${job.state}`)}
-              </Button>
-              {(job.state === "queued" || job.state === "running") && (
-                <Button
-                  aria-label={`${t("fileTab.queue.cancel")}: ${fileNameFromPath(job.request.filePath)}`}
-                  onClick={() => {
-                    void cancelFileJob(job.request.jobId).catch((caughtError) =>
-                      setError(toFileTranscriptionErrorMessage(caughtError)),
-                    );
-                  }}
+          <div className="ui-panel__head">
+            <h3 className="ui-panel__title">{t("fileTab.queue.title")}</h3>
+            <span className="ui-panel__meta">{jobs.length}</span>
+          </div>
+          <ul className="ui-flat-list">
+            {jobs.map((job) => {
+              const selected = selectedJobId === job.request.jobId;
+              const fileName = fileNameFromPath(job.request.filePath);
+              const jobStatus = job.progress?.status ?? "preparing";
+              const jobPercent = getFileTranscriptionPercent(jobStatus, job.progress ?? null);
+              return (
+                <li
+                  key={job.request.jobId}
+                  className={[
+                    "ui-flat-row",
+                    "ui-queue-row",
+                    selected ? "ui-flat-row--selected" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  aria-current={selected ? "true" : undefined}
                 >
-                  {t("fileTab.queue.cancel")}
-                </Button>
-              )}
-            </div>
-          ))}
+                  <div className="ui-flat-row__head">
+                    <div className="ui-flat-row__main ui-queue-row__file">
+                      <span className="ui-queue-row__name" title={fileName}>
+                        {fileName}
+                      </span>
+                      {job.state === "running" ? (
+                        <div className="ui-flat-row__meta">
+                          <span>{statusLabel(jobStatus, job.progress ?? null, t)}</span>
+                          <span className="ui-flat-row__dot" aria-hidden="true">
+                            ·
+                          </span>
+                          <span>{jobPercent}%</span>
+                        </div>
+                      ) : null}
+                    </div>
+                    <Badge
+                      variant={
+                        job.state === "failed"
+                          ? "danger"
+                          : job.state === "completed"
+                            ? "success"
+                            : "neutral"
+                      }
+                    >
+                      {t(`fileTab.queue.${job.state}`)}
+                    </Badge>
+                    {!selected && (
+                      <Button
+                        variant="default"
+                        onClick={() => {
+                          resetResult();
+                          setSelectedJobId(job.request.jobId);
+                        }}
+                      >
+                        {t("common.open")}
+                      </Button>
+                    )}
+                    {(job.state === "queued" || job.state === "running") && (
+                      <Tooltip content={t("fileTab.queue.cancel")}>
+                        <Button
+                          className="ui-icon-button"
+                          aria-label={`${t("fileTab.queue.cancel")}: ${fileName}`}
+                          onClick={() => {
+                            void cancelFileJob(job.request.jobId).catch((caughtError) => {
+                              const message = toFileTranscriptionErrorMessage(caughtError);
+                              setError(message);
+                              toast.error(t("filtersExtra.transcriptionFailed"), {
+                                description: message,
+                              });
+                            });
+                          }}
+                        >
+                          <IconX size={14} stroke={2} aria-hidden="true" />
+                        </Button>
+                      </Tooltip>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
 
@@ -1214,29 +1329,30 @@ export function FileTranscriptionTab({
             </div>
           </section>
 
-          <section className="ui-form-group ui-section-row">
-            <div>
-              <div className="ui-section-row__title">{t("fileTab.speaker.toggleTitle")}</div>
-              <div className="ui-section-row__desc">{t("fileTab.speaker.toggleDesc")}</div>
-            </div>
-            <Toggle
-              size="large"
-              checked={speakerDiarization}
-              disabled={isProcessing}
-              ariaLabel={t("fileTab.speaker.toggleTitle")}
-              onChange={() => {
-                void toggleSpeakerDiarization();
-              }}
+          <FormSection>
+            <FormRow
+              label={t("fileTab.speaker.toggleTitle")}
+              description={t("fileTab.speaker.toggleDesc")}
+              control={
+                <Toggle
+                  checked={speakerDiarization}
+                  disabled={isProcessing}
+                  ariaLabel={t("fileTab.speaker.toggleTitle")}
+                  onChange={() => {
+                    void toggleSpeakerDiarization();
+                  }}
+                />
+              }
             />
-          </section>
+          </FormSection>
         </>
       ) : null}
 
-      <section ref={resultSectionRef} className="ui-result">
-        <div className="ui-result__header">
-          <div className="ui-result__title">{t("fileTab.result.title")}</div>
+      <section ref={resultSectionRef} className="ui-panel">
+        <div className="ui-panel__head">
+          <h3 className="ui-panel__title">{t("fileTab.result.title")}</h3>
 
-          <div className="ui-result__actions">
+          <div className="ui-panel__actions">
             {liveCallEntry ? (
               <Button
                 variant="destructive"
@@ -1283,17 +1399,19 @@ export function FileTranscriptionTab({
             )}
 
             {!liveCallEntry && (resultEntry || error || selectedFile) && !isProcessing && (
-              <Button
-                aria-label={t("fileTab.result.clear")}
-                title={t("fileTab.result.clear")}
-                onClick={() => {
-                  setSelectedFile(null);
-                  setStatus("idle");
-                  resetResult();
-                }}
-              >
-                <IconX size={14} stroke={2} />
-              </Button>
+              <Tooltip content={t("fileTab.result.clear")}>
+                <Button
+                  className="ui-icon-button"
+                  aria-label={t("fileTab.result.clear")}
+                  onClick={() => {
+                    setSelectedFile(null);
+                    setStatus("idle");
+                    resetResult();
+                  }}
+                >
+                  <IconX size={14} stroke={2} aria-hidden="true" />
+                </Button>
+              </Tooltip>
             )}
           </div>
         </div>
@@ -1316,7 +1434,7 @@ export function FileTranscriptionTab({
         {displayedResultEntry ? (
           displayedResultEntry.mode === "speakers" &&
           (liveCallEntry || displayedResultEntry.segments?.length) ? (
-            <div className="ui-result__speakers">
+            <div className="ui-flat-block ui-result__speakers">
               {displayedResultEntry.speakers?.length ? (
                 <div className="ui-speaker-list">
                   {displayedResultEntry.speakers.map((speaker) => (
@@ -1345,7 +1463,9 @@ export function FileTranscriptionTab({
                     <div className="ui-transcript__time">{formatTimestamp(segment.start)}</div>
                     <div className="ui-transcript__body">
                       <div className="ui-transcript__speaker">{segment.speakerLabel}</div>
-                      <div className="ui-transcript__text">{segment.text}</div>
+                      <div className="ui-transcript__text">
+                        <MarkdownText text={segment.text} />
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1381,17 +1501,23 @@ export function FileTranscriptionTab({
                         liveCallEntry ? " ui-expandable-text--scroll" : ""
                       }`}
                     >
-                      <span>{visibleResult || t("fileTab.result.empty")}</span>
-                      {shouldCollapseResult && (
-                        <button
-                          type="button"
-                          className="ui-disclosure-link"
-                          onClick={() => setResultExpanded((current) => !current)}
-                        >
-                          {resultExpanded
-                            ? t("fileTab.result.collapse")
-                            : t("fileTab.result.expand")}
-                        </button>
+                      {shouldCollapseResult ? (
+                        <Collapsible.Root open={resultExpanded} onOpenChange={setResultExpanded}>
+                          {!resultExpanded ? (
+                            <MarkdownText text={visibleResult || t("fileTab.result.empty")} />
+                          ) : null}
+                          <Collapsible.Content>
+                            <MarkdownText text={resultText || t("fileTab.result.empty")} />
+                          </Collapsible.Content>
+                          <Collapsible.Trigger className="ui-flat-expand">
+                            {resultExpanded
+                              ? t("fileTab.result.collapse")
+                              : t("fileTab.result.expand")}
+                            <IconChevronDown size={12} stroke={2} aria-hidden="true" />
+                          </Collapsible.Trigger>
+                        </Collapsible.Root>
+                      ) : (
+                        <MarkdownText text={resultText || t("fileTab.result.empty")} />
                       )}
                     </div>
                   </td>
@@ -1400,34 +1526,39 @@ export function FileTranscriptionTab({
             </table>
           )
         ) : (
-          <div className="ui-result__empty">{t("fileTab.result.empty")}</div>
+          <div className="ui-flat-empty">{t("fileTab.result.empty")}</div>
         )}
       </section>
 
-      {speakerSetupModalOpen && (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: modal scrim closes on click; keyboard users have the Escape handler and the dialog controls.
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="speaker-setup-title"
-          className="ui-modal-scrim"
-          onClick={closeSpeakerSetupModal}
-        >
-          {/* biome-ignore lint/a11y/useKeyWithClickEvents: the click handler only stops propagation so clicks inside the dialog do not close it. */}
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: the click handler only stops propagation so clicks inside the dialog do not close it. */}
-          <div className="ui-modal" onClick={(event) => event.stopPropagation()}>
-            <div id="speaker-setup-title" className="ui-modal__title">
+      <AnimateDialog.Root
+        open={speakerSetupModalOpen}
+        onOpenChange={(open) => {
+          if (!open) closeSpeakerSetupModal();
+        }}
+      >
+        <AnimateDialog.Portal>
+          <AnimateDialog.Overlay
+            className="ui-dialog-overlay"
+            transition={quickOverlayTransition}
+            exitTransition={quickDialogExit}
+          />
+          <AnimateDialog.Content
+            className="ui-dialog-content"
+            transition={quickDialogTransition}
+            exitTransition={quickDialogExit}
+          >
+            <AnimateDialog.Title className="ui-dialog-title">
               {t("fileTab.modal.title")}
-            </div>
-            <div className="ui-modal__body">
+            </AnimateDialog.Title>
+            <AnimateDialog.Description className="ui-dialog-description">
               {localWhisperDownloaded
                 ? t("fileTab.modal.descDownloaded", { name: localWhisperLabel })
                 : t("fileTab.modal.descNeedDownload", {
                     name: RECOMMENDED_LOCAL_WHISPER_LABEL,
                   })}
-            </div>
+            </AnimateDialog.Description>
 
-            <div className="ui-modal__requirements">
+            <div className="ui-dialog-requirements">
               <div
                 className={`ui-requirement${localWhisperDownloaded ? " ui-requirement--ready" : ""}`}
               >
@@ -1472,7 +1603,7 @@ export function FileTranscriptionTab({
               </div>
             )}
 
-            <div className="ui-modal__actions">
+            <div className="ui-dialog-actions">
               <Button disabled={speakerSetupInstalling} onClick={closeSpeakerSetupModal}>
                 {t("common.cancel")}
               </Button>
@@ -1487,9 +1618,9 @@ export function FileTranscriptionTab({
                 {speakerSetupActionLabel}
               </Button>
             </div>
-          </div>
-        </div>
-      )}
+          </AnimateDialog.Content>
+        </AnimateDialog.Portal>
+      </AnimateDialog.Root>
     </div>
   );
 }

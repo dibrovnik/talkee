@@ -23,9 +23,10 @@ test("controlled primitives preserve names, values and disabled semantics", () =
       ariaLabel="Режим"
     />,
   );
-  expect(segments).toContain('role="radiogroup"');
-  expect(segments).toContain('role="radio"');
-  expect(segments).toContain('aria-checked="true"');
+  expect(segments).toContain('role="tablist"');
+  expect(segments).toContain('role="tab"');
+  expect(segments).toContain('aria-selected="true"');
+  expect(segments).toContain('data-value="local"');
   const select = renderToStaticMarkup(
     <SelectMenu
       value=""

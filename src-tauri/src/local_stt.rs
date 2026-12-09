@@ -678,6 +678,35 @@ pub fn delete_downloaded_model(
     Ok(())
 }
 
+pub fn installed_model_bytes(
+    app: &AppHandle,
+    custom_dir: Option<&str>,
+) -> Result<std::collections::BTreeMap<String, u64>, String> {
+    let dir = resolve_models_dir(app, custom_dir)?;
+    let mut sizes = LOCAL_WHISPER_MODELS
+        .iter()
+        .filter_map(|model| {
+            let metadata = fs::metadata(dir.join(model.file_name)).ok()?;
+            metadata
+                .is_file()
+                .then(|| (model.id.to_string(), metadata.len()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+
+    if diarization_model_is_installed_in_dir(&dir) {
+        let size = fs::read_dir(dir.join(LOCAL_DIARIZATION_MODEL_ID))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.metadata().ok())
+            .filter(|metadata| metadata.is_file())
+            .map(|metadata| metadata.len())
+            .sum();
+        sizes.insert(LOCAL_DIARIZATION_MODEL_ID.to_string(), size);
+    }
+    Ok(sizes)
+}
+
 pub fn installed_model_ids(
     app: &AppHandle,
     custom_dir: Option<&str>,

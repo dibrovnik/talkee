@@ -1,0 +1,785 @@
+/* ═══════════════════════════════════════════════════════════════════
+   Model settings — Geist surfaces
+   One bordered surface per section, hairline-separated rows inside it.
+   Everything is scoped under .models-page so the rest of the workspace
+   is untouched.
+   ═══════════════════════════════════════════════════════════════════ */
+
+html[data-window="settings"] .ui-tab.models-page {
+  gap: 24px;
+}
+
+.models-page__header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 2px;
+}
+
+.models-page__title {
+  margin: 0;
+  color: var(--label);
+  font-family: var(--font);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.models-page__desc {
+  max-width: 640px;
+  margin: 0;
+  color: var(--label-2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* ── Section surface ────────────────────────────────── */
+
+.models-section {
+  overflow: hidden;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-lg);
+  background: var(--control-bg);
+}
+
+.models-section__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 16px 16px 14px 18px;
+}
+
+.models-section__title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.models-section__title {
+  margin: 0;
+  color: var(--label);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+
+.models-section__desc {
+  margin: 0;
+  max-width: 520px;
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.models-section__control {
+  flex: 0 0 auto;
+  padding-top: 1px;
+}
+
+/* ── Viewing / active strip ─────────────────────────── */
+
+.models-active,
+.models-viewing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 16px 8px 18px;
+  border-top: 1px solid var(--separator);
+  background: var(--control-muted);
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.models-viewing {
+  flex-wrap: wrap;
+}
+
+.models-active__dot,
+.models-viewing__dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--label-3);
+}
+
+.models-active__dot {
+  background: var(--success);
+}
+
+.models-active__model {
+  color: var(--label);
+  font-weight: 500;
+}
+
+.models-viewing__action {
+  margin-left: auto;
+}
+
+/* ── Rows ───────────────────────────────────────────── */
+
+.models-rows {
+  border-top: 1px solid var(--separator);
+}
+
+/* Animate UI Collapsible.Root renders a wrapper div; separate the rows by it. */
+.models-rows > * + * {
+  border-top: 1px solid var(--separator);
+}
+
+.models-rows--nested {
+  border-top: 0;
+}
+
+.models-row {
+  position: relative;
+  background: transparent;
+  transition: background-color 140ms var(--ease-out);
+  animation: models-row-reveal 180ms var(--ease-out) both;
+  animation-delay: calc(var(--models-row-index, 0) * 22ms);
+}
+
+.models-row__head {
+  display: flex;
+  align-items: stretch;
+}
+
+.models-row__head:hover {
+  background: var(--control-muted);
+}
+
+.models-row[data-expanded="true"] .models-row__head {
+  background: var(--control-muted);
+}
+
+.models-row__trigger {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 8px 12px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.models-row__trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.models-row__logo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: 1px solid var(--separator);
+  border-radius: 9px;
+  background: var(--control-muted);
+  color: var(--label-2);
+  transition: color 140ms var(--ease-out);
+}
+
+.models-row:hover .models-row__logo {
+  color: var(--label);
+}
+
+.models-row__logo svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.models-row__logo-text {
+  color: currentColor;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.models-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.models-row__titleline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.models-row__name {
+  overflow: hidden;
+  color: var(--label);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.008em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.models-row__desc {
+  overflow: hidden;
+  color: var(--label-2);
+  font-size: 12px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.models-row__meta {
+  color: var(--label-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: -0.01em;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-window="settings"] .models-row__badge.ui-badge {
+  height: 18px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+html[data-window="settings"] .models-row__badge--highlight.ui-badge {
+  border-color: var(--label);
+  background: var(--label);
+  color: var(--accent-contrast);
+}
+
+html[data-window="settings"] .models-row__badge--muted.ui-badge {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--label-2);
+  font-family: var(--font-mono);
+}
+
+.models-row__side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+html[data-window="settings"] .models-row__status.ui-badge {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.models-row__chevron {
+  color: var(--label-3);
+  transition:
+    transform 150ms var(--ease-out),
+    color 140ms var(--ease-out);
+}
+
+.models-row__chevron[data-expanded="true"] {
+  transform: rotate(180deg);
+  color: var(--label-2);
+}
+
+.models-row__quick {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 10px;
+  flex-shrink: 0;
+}
+
+html[data-window="settings"] .models-row__quick .ui-button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+html[data-window="settings"] .models-row__quick .models-quick-icon {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--label-2);
+  box-shadow: none;
+}
+
+html[data-window="settings"] .models-row__quick .models-quick-icon:hover:not(:disabled) {
+  border-color: var(--separator);
+  background: var(--control-bg);
+  color: var(--label);
+  filter: none;
+}
+
+.models-row__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px 62px;
+  border-top: 1px solid var(--separator);
+}
+
+.models-row__body > :first-child {
+  margin-top: 0;
+}
+
+/* ── Notes, stats, progress ─────────────────────────── */
+
+.models-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+  background: var(--control-muted);
+  color: var(--label-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.models-note > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--label-3);
+}
+
+.models-note--error {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.models-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.models-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--label-2);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.models-stat > svg {
+  color: var(--label-3);
+}
+
+.models-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.models-progress__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--label-2);
+  font-size: 12px;
+}
+
+.models-progress__value {
+  color: var(--label);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.models-progress__meta {
+  color: var(--label-3);
+  font-size: 11.5px;
+}
+
+.models-status-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+/* ── Fields and actions ─────────────────────────────── */
+
+.models-field {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.models-field__label {
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.models-field__control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.models-field__control > .ui-textfield,
+.models-field__control > .ui-secret-field,
+.models-field__control > .ui-select-trigger,
+.models-field__control > .models-field__stack {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.models-field__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.models-field__hint {
+  color: var(--label-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.models-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.models-actions__leading {
+  margin-right: auto;
+}
+
+.models-segmented {
+  width: auto;
+}
+
+/* ── Collapsible group ("all providers", "all local models") ── */
+
+.models-group {
+  border-top: 1px solid var(--separator);
+}
+
+.models-group__trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 16px 11px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--label-2);
+  text-align: left;
+  transition: background-color 140ms var(--ease-out);
+}
+
+.models-group__trigger:hover {
+  background: var(--control-muted);
+  color: var(--label);
+}
+
+.models-group__trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.models-group__title {
+  color: var(--label);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.models-group__meta {
+  color: var(--label-3);
+  font-size: 11.5px;
+}
+
+.models-group__spacer {
+  flex: 1 1 auto;
+}
+
+.models-group__body {
+  border-top: 1px solid var(--separator);
+  background: color-mix(in srgb, var(--control-muted) 55%, var(--control-bg));
+}
+
+.models-group__body .models-row__head:hover,
+.models-group__body .models-row[data-expanded="true"] .models-row__head {
+  background: var(--control-muted);
+}
+
+.models-empty {
+  padding: 18px;
+  color: var(--label-3);
+  font-size: 12.5px;
+}
+
+/* ── Narrow windows ─────────────────────────────────── */
+
+@media (max-width: 760px) {
+  .models-section__head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .models-section__control {
+    align-self: flex-start;
+  }
+
+  .models-row__trigger {
+    padding-left: 12px;
+  }
+
+  .models-row__body {
+    padding-left: 16px;
+  }
+
+  .models-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .models-row__quick {
+    padding-right: 6px;
+  }
+}
+
+/* ── Motion ─────────────────────────────────────────── */
+
+@keyframes models-row-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .models-row {
+    animation: none;
+  }
+
+  .models-row__chevron,
+  .models-row,
+  .models-group__trigger,
+  .models-section__trigger {
+    transition: none;
+  }
+}
+
+/* ── Subsections inside a surface ───────────────────── */
+
+.models-subsection {
+  min-width: 0;
+}
+
+.models-subsection__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px 12px 18px;
+  border-top: 1px solid var(--separator);
+}
+
+.models-subsection__title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.models-subsection__title {
+  color: var(--label);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.models-subsection__desc {
+  color: var(--label-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.models-subsection__note {
+  margin: 0 16px 12px 18px;
+}
+
+.models-subsection__note + .models-subsection__note {
+  margin-top: -4px;
+}
+
+/* ── Plain field rows (text processing API) ─────────── */
+
+.models-form-rows {
+  border-top: 1px solid var(--separator);
+}
+
+.models-form-row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px 11px 18px;
+}
+
+.models-form-row + .models-form-row {
+  border-top: 1px solid var(--separator);
+}
+
+.models-form-row--actions {
+  padding-top: 12px;
+  padding-bottom: 14px;
+}
+
+.models-form-row .models-field__control > .ui-textfield,
+.models-form-row .models-field__control > .ui-secret-field,
+.models-form-row .models-field__control > .ui-select-trigger {
+  flex: 1 1 240px;
+}
+
+/* ── Section header used as a collapsible trigger ───── */
+
+.models-section__trigger {
+  display: flex;
+  width: 100%;
+  padding: 16px 16px 14px 18px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  transition: background-color 140ms var(--ease-out);
+}
+
+.models-section__trigger:hover {
+  background: var(--control-muted);
+}
+
+.models-section__trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.models-section__trigger .models-section__title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.models-translation__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 760px) {
+  .models-form-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .models-subsection__note {
+    margin-inline: 12px;
+  }
+}
+
+/* Standalone surface for onboarding, which uses a single model row. */
+.models-standalone {
+  overflow: hidden;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-lg);
+  background: var(--control-bg);
+}
+
+.models-quick-spinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--label-2);
+}
+
+.models-row__side > .models-row__status {
+  margin-right: 2px;
+}
+
+.models-field__stack > .ui-select-trigger {
+  width: 100%;
+}
+
+html[data-window="settings"] .models-row__disclosure.ui-button {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--label-3);
+  box-shadow: none;
+}
+
+html[data-window="settings"] .models-row__disclosure.ui-button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--control-muted);
+  color: var(--label);
+}
+
+html[data-window="settings"] .models-row__disclosure .models-row__chevron {
+  color: inherit;
+  transition: transform 150ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-window="settings"] .models-row__disclosure .models-row__chevron {
+    transition: none;
+  }
+}

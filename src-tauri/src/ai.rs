@@ -1147,8 +1147,15 @@ async fn transcribe_audio_bytes_internal(
                 return Err(err);
             }
 
-            let err = format!("Whisper API error ({})", status);
-            logger::log_error("WHISPER", &err);
+            let err = if is_local_endpoint {
+                errors::local_stt_runtime_error_message(status.as_u16(), &body)
+            } else {
+                format!("Whisper API error ({})", status)
+            };
+            logger::log_error(
+                "WHISPER",
+                &format!("{} body_chars={}", err, body.chars().count()),
+            );
             return Err(err);
         }
 

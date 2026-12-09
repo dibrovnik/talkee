@@ -1832,7 +1832,10 @@ fn parse_multipart(request: &HttpRequest) -> Result<MultipartData, (u16, String)
             continue;
         };
         let header_text = String::from_utf8_lossy(&part[..header_end]);
-        let body = trim_trailing_crlf(&part[header_end + 4..]);
+        // `trim_part` already removed the boundary separator. Do not trim the
+        // body again: a file part may legitimately end in LF or CRLF, and a
+        // second trim would truncate the last audio sample.
+        let body = &part[header_end + 4..];
         let name = header_text
             .lines()
             .find(|line| line.to_lowercase().starts_with("content-disposition:"))
@@ -2032,6 +2035,41 @@ mod tests {
         let options = run_options_from_fields(&fields, TimestampKind::Segment, false);
 
         assert_eq!(options.language, None);
+    }
+
+    #[test]
+    fn multipart_preserves_file_bytes_that_end_like_a_line_break() {
+        fn parse(body: Vec<u8>) -> MultipartData {
+            parse_multipart(&HttpRequest {
+                method: "POST".to_string(),
+                path: "/v1/audio/transcriptions".to_string(),
+                headers: HashMap::from([(
+                    "content-type".to_string(),
+                    "multipart/form-data; boundary=test-boundary".to_string(),
+                )]),
+                body,
+            })
+            .expect("multipart body")
+        }
+
+        for audio in [vec![0x01, 0x02, 0x0A], vec![0x01, 0x02, 0x0D, 0x0A]] {
+            let mut body = Vec::new();
+            body.extend_from_slice(
+                b"--test-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"unit.wav\"\r\nContent-Type: audio/wav\r\n\r\n",
+            );
+            body.extend_from_slice(&audio);
+            body.extend_from_slice(
+                b"\r\n--test-boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nai-sage/GigaAM-v3\r\n--test-boundary--\r\n",
+            );
+
+            let multipart = parse(body);
+
+            assert_eq!(multipart.file, audio);
+            assert_eq!(
+                multipart.fields.get("model").map(String::as_str),
+                Some("ai-sage/GigaAM-v3")
+            );
+        }
     }
 
     #[test]

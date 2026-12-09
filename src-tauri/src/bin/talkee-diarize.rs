@@ -1623,7 +1623,9 @@ fn parse_multipart(request: &HttpRequest) -> Result<MultipartData, (u16, String)
             continue;
         };
         let header = String::from_utf8_lossy(&part[..header_end]);
-        let body = trim_trailing_crlf(&part[header_end + 4..]);
+        // `trim_part` already removed the boundary separator. A second trim
+        // would corrupt file bytes that legitimately end in LF or CRLF.
+        let body = &part[header_end + 4..];
         let name = header
             .lines()
             .find(|line| line.to_lowercase().starts_with("content-disposition:"))
@@ -1777,5 +1779,35 @@ mod tests {
         let parsed = parse_sherpa_output(stdout);
         assert_eq!(parsed.turns[0].start, 1.0);
         assert_eq!(parsed.turns[1].start, 5.0);
+    }
+
+    #[test]
+    fn multipart_preserves_file_bytes_that_end_like_a_line_break() {
+        for audio in [vec![0x01, 0x02, 0x0A], vec![0x01, 0x02, 0x0D, 0x0A]] {
+            let mut body = Vec::new();
+            body.extend_from_slice(
+                b"--test-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"unit.wav\"\r\nContent-Type: audio/wav\r\n\r\n",
+            );
+            body.extend_from_slice(&audio);
+            body.extend_from_slice(
+                b"\r\n--test-boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nsherpa\r\n--test-boundary--\r\n",
+            );
+            let multipart = parse_multipart(&HttpRequest {
+                method: "POST".to_string(),
+                path: "/v1/audio/diarization".to_string(),
+                headers: HashMap::from([(
+                    "content-type".to_string(),
+                    "multipart/form-data; boundary=test-boundary".to_string(),
+                )]),
+                body,
+            })
+            .expect("multipart body");
+
+            assert_eq!(multipart.file, audio);
+            assert_eq!(
+                multipart.fields.get("model").map(String::as_str),
+                Some("sherpa")
+            );
+        }
     }
 }

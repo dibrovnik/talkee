@@ -377,6 +377,19 @@ Rules:
 - For local mode, each chunk must be converted to the local STT WAV contract before hitting the runtime.
 - For cloud mode, use the existing proxy endpoints and do not silently switch to local diarization.
 
+When `fileQualityMode` is enabled, the file job uses the separate local
+`transcribe_file_quality` path instead: diarization first, then the same
+GigaAM/Parakeet cascade and speaker merge as quality calls. Progress reuses
+`file-transcription-progress`, cancellation reuses the file job, and missing
+components fail the job explicitly. Without the setting, the existing chunked
+file path is unchanged.
+
+After a completed file transcription, `saveAutomaticFileBrief` runs in the
+background through the configured text backend when one is available. It stores
+one `automatic-file-brief` summary on the history entry, replaces an older
+automatic file brief on retry, and never changes the transcript status. The file
+tab and expanded history show it immediately; manual summaries remain available.
+
 Chunking currently protects API limits and long recordings. Do not remove chunking unless the target endpoint is proven to handle the full file size and duration.
 
 ## Call Capture

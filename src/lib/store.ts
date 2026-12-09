@@ -75,7 +75,7 @@ export interface HistoryEntry {
       score?: number;
     };
     tracks: {
-      kind: "mic" | "system";
+      kind: "mic" | "system" | "file";
       durationSeconds: number;
       speechSeconds: number;
       units: number;
@@ -124,6 +124,7 @@ export interface HistoryListEntry {
   callCapturePhase?: HistoryEntry["callCapturePhase"];
   summaryCount: number;
   callBrief?: string;
+  fileBrief?: string;
 }
 
 export interface Speaker {
@@ -324,6 +325,8 @@ export interface AppSettings {
   callSpeakerDiarization: boolean;
   /** Separate quality mode for finished calls: diarization + GigaAM/Parakeet cascade. */
   callQualityMode: boolean;
+  /** Reuse the quality cascade and diarization for finished files. */
+  fileQualityMode: boolean;
   /** Who normally speaks into the call microphone. */
   callMicSpeakerMode: CallMicSpeakerMode;
   /**
@@ -348,6 +351,14 @@ const HISTORY_MAX_LIVE_TRANSLATION_ENTRIES = 200;
 const HISTORY_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 export const HISTORY_MAX_SUMMARIES_PER_ENTRY = 3;
 export const AUTOMATIC_CALL_BRIEF_PROMPT_ID = "automatic-call-brief";
+export const AUTOMATIC_FILE_BRIEF_PROMPT_ID = "automatic-file-brief";
+const AUTOMATIC_BRIEF_PROMPT_IDS = new Set([
+  AUTOMATIC_CALL_BRIEF_PROMPT_ID,
+  AUTOMATIC_FILE_BRIEF_PROMPT_ID,
+]);
+function isAutomaticBriefPrompt(promptId: string): boolean {
+  return AUTOMATIC_BRIEF_PROMPT_IDS.has(promptId);
+}
 export const HISTORY_MAX_VOICE_AUDIO_ENTRIES = 100;
 
 const MODIFIER_ORDER = ["Control", "Alt", "Shift", "Command"] as const;
@@ -851,6 +862,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fileSpeakerDiarization: false,
   callSpeakerDiarization: true,
   callQualityMode: false,
+  fileQualityMode: false,
   callMicSpeakerMode: "auto",
   translation: {
     widgetEnabled: false,
@@ -1362,6 +1374,7 @@ export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
     callSpeakerDiarization:
       typeof raw.callSpeakerDiarization === "boolean" ? raw.callSpeakerDiarization : undefined,
     callQualityMode: typeof raw.callQualityMode === "boolean" ? raw.callQualityMode : undefined,
+    fileQualityMode: typeof raw.fileQualityMode === "boolean" ? raw.fileQualityMode : undefined,
     callMicSpeakerMode: parseCallMicSpeakerMode(raw.callMicSpeakerMode),
     translation: parseTranslationSettings(
       raw.translation,
@@ -1514,6 +1527,11 @@ export function toHistoryListEntry(entry: HistoryEntry): HistoryListEntry {
         ? entry.summaries?.find((summary) => summary.promptId === AUTOMATIC_CALL_BRIEF_PROMPT_ID)
             ?.text
         : undefined,
+    fileBrief:
+      entry.source === "file"
+        ? entry.summaries?.find((summary) => summary.promptId === AUTOMATIC_FILE_BRIEF_PROMPT_ID)
+            ?.text
+        : undefined,
     summaryCount: Math.min(entry.summaries?.length ?? 0, HISTORY_MAX_SUMMARIES_PER_ENTRY),
   };
 }
@@ -1523,7 +1541,9 @@ export function compactHistoryEntryForStorage(entry: HistoryEntry): HistoryEntry
   const automaticBrief =
     entry.source === "call"
       ? entry.summaries?.find((summary) => summary.promptId === AUTOMATIC_CALL_BRIEF_PROMPT_ID)
-      : undefined;
+      : entry.source === "file"
+        ? entry.summaries?.find((summary) => summary.promptId === AUTOMATIC_FILE_BRIEF_PROMPT_ID)
+        : undefined;
   if (summaries && automaticBrief && !summaries.includes(automaticBrief)) {
     summaries[HISTORY_MAX_SUMMARIES_PER_ENTRY - 1] = automaticBrief;
   }
@@ -2014,8 +2034,8 @@ export async function addSummaryToEntry(
           summary,
           ...(item.summaries ?? []).filter(
             (previous) =>
-              summary.promptId !== AUTOMATIC_CALL_BRIEF_PROMPT_ID ||
-              previous.promptId !== AUTOMATIC_CALL_BRIEF_PROMPT_ID,
+              !isAutomaticBriefPrompt(summary.promptId) ||
+              !isAutomaticBriefPrompt(previous.promptId),
           ),
         ],
       }),

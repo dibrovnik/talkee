@@ -15,6 +15,7 @@ pub const MERGE_GAP_SECONDS: f64 = 1.2;
 pub enum TrackKind {
     Mic,
     System,
+    File,
 }
 
 impl TrackKind {
@@ -22,6 +23,7 @@ impl TrackKind {
         match self {
             TrackKind::Mic => "mic",
             TrackKind::System => "system",
+            TrackKind::File => "file",
         }
     }
 }
@@ -326,5 +328,20 @@ mod tests {
         assert!(merged.segments.is_empty());
         assert!(merged.speakers.is_empty());
         assert!(merged.text.is_empty());
+    }
+
+    #[test]
+    fn a_file_track_keeps_the_user_and_guest_labels() {
+        let merged = merge_tracks(&[TrackSegments {
+            kind: TrackKind::File,
+            segments: vec![
+                segment(0.0, 2.0, "A", "Лекция"),
+                segment(2.5, 4.0, "B", "Вопрос"),
+            ],
+            user_cluster: Some("A".to_string()),
+        }]);
+        assert_eq!(merged.speakers[0].label, "Вы");
+        assert_eq!(merged.speakers[1].label, "Гость 1");
+        assert!(merged.text.starts_with("[00:00:00] Вы: Лекция"));
     }
 }

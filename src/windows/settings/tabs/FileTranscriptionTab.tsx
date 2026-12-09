@@ -43,6 +43,7 @@ import {
 } from "../../../lib/icons";
 import {
   type AppSettings,
+  AUTOMATIC_FILE_BRIEF_PROMPT_ID,
   getHistory,
   getSettings,
   type HistoryEntry,
@@ -78,6 +79,8 @@ interface FileTranscriptionTabProps {
 }
 const RESULT_PREVIEW_LIMIT = 250;
 const DIARIZATION_MODEL_ID = "sherpa-diarization-pyannote-titanet-int8";
+const FILE_QUALITY_BASE_MODEL_ID = "gigaam-v3-e2e-rnnt";
+const FILE_QUALITY_DONOR_MODEL_ID = "parakeet-tdt-06b-v3";
 const LOCAL_WHISPER_MODEL_ID = "whisper-large-v3-turbo";
 const LOCAL_WHISPER_ENDPOINT = "http://127.0.0.1:8000";
 const RECOMMENDED_LOCAL_WHISPER_LABEL = "Whisper Large V3 Turbo";
@@ -115,6 +118,23 @@ function isModelDownloaded(settings: AppSettings, modelId: string): boolean {
 
 function isLocalSttSettings(settings: AppSettings): boolean {
   return /127\.0\.0\.1|localhost/i.test(settings.whisperEndpoint || "");
+}
+
+interface FileQualityReadiness {
+  localEndpoint: boolean;
+  language: boolean;
+  models: boolean;
+}
+
+function getFileQualityReadiness(settings: AppSettings): FileQualityReadiness {
+  return {
+    localEndpoint: isLocalSttSettings(settings),
+    language: ["ru", "auto", ""].includes((settings.language || "").trim().toLowerCase()),
+    models:
+      isModelDownloaded(settings, FILE_QUALITY_BASE_MODEL_ID) &&
+      isModelDownloaded(settings, FILE_QUALITY_DONOR_MODEL_ID) &&
+      isModelDownloaded(settings, DIARIZATION_MODEL_ID),
+  };
 }
 
 function getDiarizationWhisperOption(
@@ -382,6 +402,12 @@ export function FileTranscriptionTab({
   const [summaryAvailable, setSummaryAvailable] = useState(false);
   const [resultExpanded, setResultExpanded] = useState(false);
   const [speakerDiarization, setSpeakerDiarization] = useState(false);
+  const [fileQualityMode, setFileQualityMode] = useState(false);
+  const [fileQualityReadiness, setFileQualityReadiness] = useState<FileQualityReadiness>({
+    localEndpoint: false,
+    language: true,
+    models: false,
+  });
   const [diarizationInstalled, setDiarizationInstalled] = useState(false);
   const [localWhisperDownloaded, setLocalWhisperDownloaded] = useState(false);
   const [localWhisperLabel, setLocalWhisperLabel] = useState("");
@@ -447,6 +473,8 @@ export function FileTranscriptionTab({
         settingsRef.current = settings;
         setSummaryAvailable(isSummaryAvailable(settings));
         setSpeakerDiarization(settings.fileSpeakerDiarization);
+        setFileQualityMode(settings.fileQualityMode === true);
+        setFileQualityReadiness(getFileQualityReadiness(settings));
         syncSpeakerSetupState(settings);
 
         const validationRun = speakerDiarizationToggleRunRef.current;
@@ -469,6 +497,8 @@ export function FileTranscriptionTab({
           }
 
           setSpeakerDiarization(syncedSettings.fileSpeakerDiarization);
+          setFileQualityMode(syncedSettings.fileQualityMode === true);
+          setFileQualityReadiness(getFileQualityReadiness(syncedSettings));
         })();
       })
       .catch(() => {});
@@ -498,7 +528,11 @@ export function FileTranscriptionTab({
     let mounted = true;
     const unlisten = listen(SETTINGS_UPDATED_EVENT, () => {
       void getSettings({ reload: true }).then((settings) => {
-        if (mounted) setSummaryAvailable(isSummaryAvailable(settings));
+        if (mounted) {
+          setSummaryAvailable(isSummaryAvailable(settings));
+          setFileQualityMode(settings.fileQualityMode === true);
+          setFileQualityReadiness(getFileQualityReadiness(settings));
+        }
       });
     });
     return () => {
@@ -575,6 +609,14 @@ export function FileTranscriptionTab({
           payload.status === "recording" || payload.callCapturePhase === "finalizing";
         setLiveCallEntry((current) =>
           isActive ? payload : current?.id === payload.id ? null : current,
+        );
+      }
+
+      if (payload.source === "file" && payload.status === "completed") {
+        setResultEntry((current) =>
+          current && current.id === payload.id
+            ? { ...current, summaries: payload.summaries }
+            : current,
         );
       }
 
@@ -739,11 +781,32 @@ export function FileTranscriptionTab({
 
     try {
       const loaded = await getSettings({ reload: true });
-      const settings = speakerMode ? await refreshSpeakerInstalledModels(loaded) : loaded;
+      const qualityMode = loaded.fileQualityMode === true;
+      const effectiveSpeakerMode = speakerMode || qualityMode;
+      const settings = effectiveSpeakerMode ? await refreshSpeakerInstalledModels(loaded) : loaded;
       settingsRef.current = settings;
       syncSpeakerSetupState(settings);
 
-      if (speakerMode && !isSpeakerSetupReady(settings)) {
+      if (qualityMode) {
+        const readiness = getFileQualityReadiness(settings);
+        if (!readiness.localEndpoint) {
+          setError(t("callQuality.error.localOnly"));
+          setStatus("error");
+          return;
+        }
+        if (!readiness.language) {
+          setError(t("callQuality.error.russianOnly"));
+          setStatus("error");
+          return;
+        }
+        if (!readiness.models) {
+          setError(t("fileTab.quality.missing"));
+          setStatus("error");
+          return;
+        }
+      }
+
+      if (speakerMode && !qualityMode && !isSpeakerSetupReady(settings)) {
         setPendingSpeakerFilePath(filePath);
         setSpeakerSetupIntent("process");
         setSpeakerSetupMessage("");
@@ -759,7 +822,7 @@ export function FileTranscriptionTab({
       await startFileJob({
         jobId,
         filePath,
-        mode: speakerMode ? "speakers" : "plain",
+        mode: effectiveSpeakerMode ? "speakers" : "plain",
         identifyFirstSpeakerAsUser: true,
       });
     } catch (caughtError) {
@@ -1092,7 +1155,19 @@ export function FileTranscriptionTab({
     })();
   };
 
+  const toggleFileQualityMode = (): void => {
+    const next = !fileQualityMode;
+    setFileQualityMode(next);
+    void saveSettings({ fileQualityMode: next });
+  };
+
   const displayedResultEntry = liveCallEntry || resultEntry;
+  const automaticFileBrief =
+    !liveCallEntry && displayedResultEntry?.source === "file"
+      ? displayedResultEntry.summaries?.find(
+          (summary) => summary.promptId === AUTOMATIC_FILE_BRIEF_PROMPT_ID,
+        )?.text
+      : undefined;
   const resultText = displayedResultEntry?.cleaned || displayedResultEntry?.raw || "";
   const shouldCollapseResult = !liveCallEntry && resultText.length > RESULT_PREVIEW_LIMIT;
   const visibleResult =
@@ -1344,7 +1419,39 @@ export function FileTranscriptionTab({
                 />
               }
             />
+            <FormRow
+              label={t("fileTab.quality.toggleTitle")}
+              description={t("fileTab.quality.toggleDesc")}
+              control={
+                <Toggle
+                  checked={fileQualityMode}
+                  disabled={isProcessing}
+                  ariaLabel={t("fileTab.quality.toggleTitle")}
+                  onChange={toggleFileQualityMode}
+                />
+              }
+            />
           </FormSection>
+          {fileQualityMode && !fileQualityReadiness.localEndpoint ? (
+            <div className="ui-inline-note">
+              <IconAlertCircle size={14} stroke={2} />
+              <span>{t("callQuality.error.localOnly")}</span>
+            </div>
+          ) : null}
+          {fileQualityMode &&
+          fileQualityReadiness.localEndpoint &&
+          !fileQualityReadiness.language ? (
+            <div className="ui-inline-note">
+              <IconAlertCircle size={14} stroke={2} />
+              <span>{t("callQuality.error.russianOnly")}</span>
+            </div>
+          ) : null}
+          {fileQualityMode && !fileQualityReadiness.models ? (
+            <div className="ui-inline-note">
+              <IconAlertCircle size={14} stroke={2} />
+              <span>{t("fileTab.quality.missing")}</span>
+            </div>
+          ) : null}
         </>
       ) : null}
 
@@ -1415,6 +1522,15 @@ export function FileTranscriptionTab({
             )}
           </div>
         </div>
+
+        {automaticFileBrief ? (
+          <section className="ui-call-brief" aria-label={t("summary.fileBrief")}>
+            <div className="ui-call-brief__header">
+              <strong>{t("summary.fileBrief")}</strong>
+            </div>
+            <MarkdownText text={automaticFileBrief} />
+          </section>
+        ) : null}
 
         {!liveCallEntry && resultEntry && !summaryAvailable && (
           <div className="ui-inline-note">

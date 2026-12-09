@@ -127,4 +127,7 @@ test("file dialog, widget drop and retry route to owner; owner retains history b
     owner.indexOf("await transcribeFilePathOnly("),
   );
   expect(owner).toContain("filePath: request.filePath");
+  expect(owner).toContain("settings.fileQualityMode === true");
+  expect(owner).toContain("transcribeFileQuality(");
+  expect(owner).toContain("saveAutomaticFileBrief(");
 });

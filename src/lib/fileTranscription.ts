@@ -9,7 +9,7 @@ import { formatErrorMessage } from "./utils";
 
 const TRANSCRIPTION_MAX_BYTES = 25 * 1024 * 1024;
 const INPUT_MAX_BYTES = 200 * 1024 * 1024;
-const FILE_TRANSCRIPTION_PROGRESS_EVENT = "file-transcription-progress";
+export const FILE_TRANSCRIPTION_PROGRESS_EVENT = "file-transcription-progress";
 const DIARIZED_WHISPER_ENDPOINT = "http://127.0.0.1:8000";
 const DIARIZED_WHISPER_MODEL = "whisper-large-v3-turbo";
 const DIARIZED_WHISPER_MODEL_OPTIONS = [

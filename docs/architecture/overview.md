@@ -84,7 +84,9 @@ Talkee — macOS-приложение (Apple Silicon): Rust-бэкенд Tauri v
 | `fileTranscriptionJobs.ts` | Единственный widget-owned runner: очередь, дедупликация jobId, snapshots, история до inference, терминальные состояния. |
 | `fileTranscriptionJobClient.ts` | Подписка settings на versioned snapshots, запросы start/cancel без ключей API. |
 | `callCapture.ts` | Клиент захвата созвонов и сборка транскрипта; ветка качественного режима. |
-| `callQuality.ts` | Типы и IPC-клиент качественного разбора, подписка на `call-quality-progress`. |
+| `callQuality.ts` | Типы и IPC-клиент качественного разбора, подписка на `call-quality-progress`, локализация спикеров. |
+| `fileQuality.ts` | Качественный разбор файла через тот же локальный каскад; прогресс в файловое событие. |
+| `callBrief.ts` | Автоматические итоги звонка и файла через настроенный текстовый backend. |
 | `callVoiceProfile.ts` | Запись образца голоса через `MediaRecorder`, IPC профиля и удаление. |
 | `realtimeModels.ts` | Каталог realtime-адаптеров и проверка capability. |
 | `localLlmSelection.ts` | Выбор и отключение локальной текстовой модели. |

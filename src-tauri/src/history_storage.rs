@@ -412,6 +412,21 @@ fn history_list_entry(entry: &Value) -> Value {
         }
     }
 
+    if history_entry_source(entry) == "file" {
+        if let Some(brief) = entry
+            .get("summaries")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items.iter().find(|item| {
+                    item.get("promptId").and_then(Value::as_str) == Some("automatic-file-brief")
+                })
+            })
+            .and_then(|summary| summary.get("text").and_then(Value::as_str))
+        {
+            item.insert("fileBrief".to_string(), Value::String(brief.to_string()));
+        }
+    }
+
     for key in ["status", "errorMessage", "fileName", "mode"] {
         if let Some(value) = string_field(entry, key) {
             item.insert(key.to_string(), Value::String(value));
@@ -909,6 +924,44 @@ mod tests {
         assert!(index[0].get("segments").is_none());
         assert!(index[0].get("summaries").is_none());
         assert!(index[0].get("audioBase64").is_none());
+    }
+
+    #[test]
+    fn history_index_exposes_automatic_file_and_call_briefs() {
+        let index = history_index_from_entries(&[
+            serde_json::json!({
+                "id": "file-1",
+                "timestamp": "2026-07-07T10:00:00.000Z",
+                "duration": 12,
+                "cleaned": "file text",
+                "source": "file",
+                "summaries": [{
+                    "id": "s1",
+                    "promptId": "automatic-file-brief",
+                    "text": "**Файл** — lecture.mp4\n\n### О чём файл\nЛекция"
+                }]
+            }),
+            serde_json::json!({
+                "id": "call-1",
+                "timestamp": "2026-07-07T11:00:00.000Z",
+                "duration": 12,
+                "cleaned": "call text",
+                "source": "call",
+                "summaries": [{
+                    "id": "s2",
+                    "promptId": "automatic-call-brief",
+                    "text": "**Начало** — итог"
+                }]
+            }),
+        ]);
+
+        assert_eq!(
+            index[0]["fileBrief"],
+            "**Файл** — lecture.mp4\n\n### О чём файл\nЛекция"
+        );
+        assert!(index[0].get("callBrief").is_none());
+        assert_eq!(index[1]["callBrief"], "**Начало** — итог");
+        assert!(index[1].get("fileBrief").is_none());
     }
 
     #[test]

@@ -3,10 +3,9 @@ import { describe, expect, test } from "bun:test";
 import {
   buildCallLiveSpeakerTranscript,
   formatCallLiveTranscript,
-  localizeQualityCallResult,
-  qualityCallHistoryFields,
   resolveCallFinalSettings,
 } from "./callCapture";
+import { localizeQualityCallResult, qualityCallHistoryFields } from "./callQuality";
 import { DEFAULT_SETTINGS } from "./store";
 
 describe("call live transcript", () => {

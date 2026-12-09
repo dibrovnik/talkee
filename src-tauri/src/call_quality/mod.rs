@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
 pub const CALL_QUALITY_PROGRESS_EVENT: &str = "call-quality-progress";
+pub const FILE_QUALITY_PROGRESS_EVENT: &str = "file-transcription-progress";
 pub const QUALITY_BASE_MODEL_ID: &str = "ai-sage/GigaAM-v3";
 pub const QUALITY_DONOR_MODEL_ID: &str = "nvidia/parakeet-tdt-0.6b-v3";
 const LOCAL_STT_ENDPOINT: &str = "http://127.0.0.1:8000";
@@ -41,6 +42,23 @@ pub struct QualityCallRequest {
     pub use_voice_profile: bool,
     #[serde(default)]
     pub mic_speaker_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QualityFileRequest {
+    pub request_id: String,
+    pub file_path: String,
+    pub language: String,
+    pub local_models_dir: Option<String>,
+    #[serde(default)]
+    pub base_model: Option<String>,
+    #[serde(default)]
+    pub donor_model: Option<String>,
+    #[serde(default)]
+    pub use_voice_profile: bool,
+    #[serde(default)]
+    pub identify_first_speaker_as_user: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,6 +114,7 @@ struct QualityProgressPayload {
 
 struct ProgressState {
     request_id: String,
+    event: &'static str,
     total_units: usize,
     total_steps: usize,
     completed_steps: usize,
@@ -113,7 +132,7 @@ impl ProgressState {
         message: &str,
     ) {
         let _ = app.emit(
-            CALL_QUALITY_PROGRESS_EVENT,
+            self.event,
             QualityProgressPayload {
                 request_id: self.request_id.clone(),
                 status: status.to_string(),
@@ -150,6 +169,13 @@ struct TrackTranscription {
     speech_seconds: f64,
     replacements: usize,
     segments: Vec<merge::RawSegment>,
+}
+
+struct QualitySttConfig<'a> {
+    language: &'a str,
+    local_models_dir: Option<&'a str>,
+    base_model: &'a str,
+    donor_model: &'a str,
 }
 
 #[tauri::command]
@@ -236,6 +262,7 @@ pub async fn transcribe_call_quality(
 
     let mut progress = ProgressState {
         request_id: req.request_id.clone(),
+        event: CALL_QUALITY_PROGRESS_EVENT,
         total_units: 0,
         total_steps: 0,
         completed_steps: 0,
@@ -309,6 +336,12 @@ pub async fn transcribe_call_quality(
     let mut track_segments = Vec::<merge::TrackSegments>::new();
     let mut track_results = Vec::<QualityTrackResult>::new();
     let mut used_profile_match = false;
+    let stt_config = QualitySttConfig {
+        language: &req.language,
+        local_models_dir: req.local_models_dir.as_deref(),
+        base_model: &base_model,
+        donor_model: &donor_model,
+    };
 
     for track in prepared_tracks {
         let is_mic = track.kind == merge::TrackKind::Mic;
@@ -358,16 +391,8 @@ pub async fn transcribe_call_quality(
             }
         }
 
-        let (transcription, track_warnings) = transcribe_track(
-            &app,
-            &req,
-            &base_model,
-            &donor_model,
-            &track,
-            &job,
-            &mut progress,
-        )
-        .await?;
+        let (transcription, track_warnings) =
+            transcribe_track(&app, &stt_config, &track, &job, &mut progress).await?;
         warnings.extend(track_warnings);
 
         let mut segments = transcription.segments;
@@ -449,6 +474,178 @@ pub async fn transcribe_call_quality(
     })
 }
 
+#[tauri::command]
+pub async fn transcribe_file_quality(
+    app: AppHandle,
+    req: QualityFileRequest,
+) -> Result<QualityCallResult, String> {
+    let started = std::time::Instant::now();
+    let job = file_jobs::begin(&req.request_id);
+    let base_model = req
+        .base_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(QUALITY_BASE_MODEL_ID)
+        .to_string();
+    let donor_model = req
+        .donor_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(QUALITY_DONOR_MODEL_ID)
+        .to_string();
+
+    require_installed_model(&app, req.local_models_dir.as_deref(), &base_model)?;
+    require_installed_model(&app, req.local_models_dir.as_deref(), &donor_model)?;
+    require_diarization_model(&app, req.local_models_dir.as_deref())?;
+
+    let language = req.language.trim().to_lowercase();
+    if !matches!(language.as_str(), "ru" | "auto" | "") {
+        return Err(
+            "Качественный разбор рассчитан на русскую речь с англицизмами. Выберите русский язык или «Авто»."
+                .to_string(),
+        );
+    }
+
+    let profile = if req.use_voice_profile {
+        match voiceprint::load_profile(&app) {
+            Ok(profile) => profile,
+            Err(error) => {
+                logger::log_error("CALL_QUALITY", &error);
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut warnings = Vec::<String>::new();
+    if req.use_voice_profile && profile.is_none() {
+        warnings.push(
+            "Голосовой профиль не записан или несовместим: пользователь не будет отмечен автоматически."
+                .to_string(),
+        );
+    }
+
+    let mut progress = ProgressState {
+        request_id: req.request_id.clone(),
+        event: FILE_QUALITY_PROGRESS_EVENT,
+        total_units: 0,
+        total_steps: 0,
+        completed_steps: 0,
+        completed_audio_seconds: 0.0,
+        total_audio_seconds: 0.0,
+    };
+    progress.emit(&app, "preparing", 0, 0, "Готовим файл");
+    job.check()?;
+
+    progress.emit(&app, "diarizing", 0, 0, "Размечаем говорящих: файл");
+    let (prepared, profile_warning) = prepare_track(
+        &app,
+        req.local_models_dir.as_deref(),
+        merge::TrackKind::File,
+        Path::new(&req.file_path),
+        profile.is_some(),
+    )
+    .await?;
+    if let Some(warning) = profile_warning {
+        warnings.push(warning);
+    }
+    if prepared.units.is_empty() {
+        return Err("В файле не найдено речи.".to_string());
+    }
+
+    progress.total_units = prepared.units.len();
+    progress.total_steps = progress.total_units * 2;
+    progress.total_audio_seconds = prepared
+        .units
+        .iter()
+        .map(units::SpeechUnit::duration_seconds)
+        .sum::<f64>();
+    job.check()?;
+
+    let voice_match = profile
+        .as_ref()
+        .and_then(|profile| voiceprint::best_cluster_match(profile, &prepared.cluster_speakers));
+    let user_cluster = resolve_file_user_cluster(
+        voice_match.as_ref(),
+        profile.is_some(),
+        req.identify_first_speaker_as_user,
+        prepared.units.first().map(|unit| unit.speaker_id.as_str()),
+    );
+    let matched_score = voice_match.as_ref().map(|matched| matched.score);
+    let used_profile_match = voice_match.is_some();
+
+    let stt_config = QualitySttConfig {
+        language: &req.language,
+        local_models_dir: req.local_models_dir.as_deref(),
+        base_model: &base_model,
+        donor_model: &donor_model,
+    };
+    let (transcription, track_warnings) =
+        transcribe_track(&app, &stt_config, &prepared, &job, &mut progress).await?;
+    warnings.extend(track_warnings);
+
+    progress.emit(
+        &app,
+        "assembling",
+        progress.total_steps,
+        progress.total_steps,
+        "Собираем протокол файла",
+    );
+    job.check()?;
+    let merged = merge::merge_tracks(&[merge::TrackSegments {
+        kind: merge::TrackKind::File,
+        segments: transcription.segments,
+        user_cluster,
+    }]);
+    if merged.segments.is_empty() {
+        return Err("Не удалось собрать текст файла.".to_string());
+    }
+
+    let voiceprint_result = QualityVoiceprintResult {
+        enabled: req.use_voice_profile,
+        matched: used_profile_match,
+        score: matched_score,
+        sample_count: profile
+            .as_ref()
+            .map_or(0, |profile| profile.file.samples.len()),
+    };
+    let track_result = QualityTrackResult {
+        kind: merge::TrackKind::File.key().to_string(),
+        duration_seconds: prepared.duration_seconds,
+        speech_seconds: transcription.speech_seconds,
+        units: transcription.units,
+        replacements: transcription.replacements,
+        detected_speech: transcription.speech_seconds > 0.0,
+    };
+
+    logger::log_info(
+        "CALL_QUALITY",
+        &format!(
+            "event=file_complete request_id={} units={} replacements={} voiceprint_matched={} duration_ms={}",
+            logger::safe_field(&req.request_id),
+            progress.total_units,
+            track_result.replacements,
+            used_profile_match,
+            started.elapsed().as_millis()
+        ),
+    );
+
+    Ok(QualityCallResult {
+        text: merged.text,
+        speakers: merged.speakers,
+        segments: merged.segments,
+        tracks: vec![track_result],
+        voiceprint: voiceprint_result,
+        models: QualityModels {
+            base: base_model,
+            donor: donor_model,
+        },
+        warnings,
+    })
+}
+
 fn parse_track_kind(value: &str) -> Result<merge::TrackKind, String> {
     match value.trim().to_lowercase().as_str() {
         "mic" => Ok(merge::TrackKind::Mic),
@@ -461,6 +658,7 @@ fn track_label(kind: merge::TrackKind) -> &'static str {
     match kind {
         merge::TrackKind::Mic => "микрофон",
         merge::TrackKind::System => "системный звук",
+        merge::TrackKind::File => "файл",
     }
 }
 
@@ -586,16 +784,14 @@ async fn prepare_track(
 
 async fn transcribe_track(
     app: &AppHandle,
-    req: &QualityCallRequest,
-    base_model: &str,
-    donor_model: &str,
+    config: &QualitySttConfig<'_>,
     track: &PreparedTrack,
     job: &file_jobs::FileJobGuard,
     progress: &mut ProgressState,
 ) -> Result<(TrackTranscription, Vec<String>), String> {
     let samples = units::read_pcm16_mono_16k(&track.wav_path)?;
-    let base_request = stt_request(base_model, &req.language, req.local_models_dir.as_deref());
-    let donor_request = stt_request(donor_model, &req.language, req.local_models_dir.as_deref());
+    let base_request = stt_request(config.base_model, config.language, config.local_models_dir);
+    let donor_request = stt_request(config.donor_model, config.language, config.local_models_dir);
     let mut warnings = Vec::<String>::new();
 
     // The runtime keeps one model hot at a time. Two passes by model avoid
@@ -741,6 +937,21 @@ fn distinct_clusters(units: &[units::SpeechUnit]) -> Vec<String> {
 /// Returns the cluster with at least 80% of the microphone speech. This is only
 /// used for the classic two-track call assumption, where over-splitting one
 /// voice must not turn the user into a guest.
+fn resolve_file_user_cluster(
+    voice_match: Option<&voiceprint::VoiceprintMatch>,
+    profile_present: bool,
+    identify_first_speaker_as_user: bool,
+    first_speaker: Option<&str>,
+) -> Option<String> {
+    if let Some(matched) = voice_match {
+        return Some(matched.cluster_id.clone());
+    }
+    if !profile_present && identify_first_speaker_as_user {
+        return first_speaker.map(str::to_string);
+    }
+    None
+}
+
 fn dominant_cluster(units: &[units::SpeechUnit]) -> Option<String> {
     let total = units
         .iter()
@@ -821,5 +1032,30 @@ mod tests {
             None
         );
         assert_eq!(dominant_cluster(&[]), None);
+    }
+
+    #[test]
+    fn file_user_cluster_prefers_profile_then_first_speaker() {
+        let matched = voiceprint::VoiceprintMatch {
+            cluster_id: "profile".to_string(),
+            score: 0.8,
+        };
+        assert_eq!(
+            resolve_file_user_cluster(Some(&matched), true, true, Some("first")),
+            Some("profile".to_string())
+        );
+        assert_eq!(
+            resolve_file_user_cluster(None, false, true, Some("first")),
+            Some("first".to_string())
+        );
+        assert_eq!(
+            resolve_file_user_cluster(None, false, false, Some("first")),
+            None
+        );
+        assert_eq!(
+            resolve_file_user_cluster(None, true, true, Some("first")),
+            None
+        );
+        assert_eq!(resolve_file_user_cluster(None, false, true, None), None);
     }
 }

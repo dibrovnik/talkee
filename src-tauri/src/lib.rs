@@ -244,6 +244,7 @@ pub fn run() {
             call_capture::get_call_capture_status,
             call_capture::get_call_capture_duration_ms,
             call_quality::transcribe_call_quality,
+            call_quality::transcribe_file_quality,
             call_quality::get_call_voice_profile,
             call_quality::enroll_call_voice_profile,
             call_quality::delete_call_voice_profile,

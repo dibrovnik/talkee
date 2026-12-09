@@ -145,8 +145,8 @@ or the correction hotkey. Neither action makes a network request.
 
 ### Call voice profile
 
-The optional voice profile used by quality call transcription is local biometric
-data. Enrollment records 15–30 seconds of the user's speech, extracts one
+The optional voice profile used by quality call and file transcription is local
+biometric data. Enrollment records 15–30 seconds of the user's speech, extracts one
 normalized speaker embedding per sample and immediately discards the recording.
 Only up to five embeddings, the model id, dimension and timestamps are stored in
 `app_data/voice-profile/profile.json`, written atomically with owner-only `0600`
@@ -160,9 +160,11 @@ and metadata; call recordings and transcripts are unaffected. A changed model id
 schema version makes the old profile unusable and requires re-enrollment rather
 than comparing vectors from different embedding spaces.
 
-Quality call transcription itself runs entirely through local sidecars: diarization,
-both STT passes, the cascade and voiceprint matching. It never sends call audio or
-text to a remote endpoint, even when the global dictation mode is API.
+Quality call and file transcription run their STT, diarization, cascade and
+voiceprint matching entirely through local sidecars. They never send audio to a
+remote STT endpoint. The automatic file brief uses the configured text backend,
+which can be a local model or a user-configured API, exactly like a manual
+summary; that request contains transcript text, not audio or embeddings.
 
 ### Local diagnostic logs
 

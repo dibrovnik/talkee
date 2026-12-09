@@ -1,6 +1,7 @@
 // Strings for the summary slide-over modal + row action menus.
 export const summary = {
   "summary.callBrief": { ru: "Итог звонка", en: "Call brief" },
+  "summary.fileBrief": { ru: "Итог файла", en: "File brief" },
   "summary.button": { ru: "Саммари", en: "Summary" },
   "summary.title": { ru: "Саммари", en: "Summary" },
   "summary.close": { ru: "Закрыть", en: "Close" },

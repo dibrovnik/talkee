@@ -7,7 +7,8 @@ import {
   CALL_QUALITY_BASE_MODEL,
   CALL_QUALITY_DONOR_MODEL,
   listenCallQualityProgress,
-  type QualityCallResult,
+  localizeQualityCallResult,
+  qualityCallHistoryFields,
   transcribeCallQuality,
 } from "./callQuality";
 import {
@@ -518,77 +519,6 @@ interface TranscribeCallCaptureSessionParams {
   onProgress?: (progress: FileTranscriptionProgress) => void;
   /** Fires with the new entry id once the "processing" row exists. */
   onStarted?: (entryId: string) => void;
-}
-
-export function localizeQualityCallResult(result: QualityCallResult): QualityCallResult {
-  const labels = new Map<string, string>();
-  for (const speaker of result.speakers) {
-    labels.set(speaker.id, localizedQualitySpeakerLabel(speaker.id, speaker.label));
-  }
-  const segments = result.segments.map((segment) => {
-    const label =
-      labels.get(segment.speakerId) ||
-      localizedQualitySpeakerLabel(segment.speakerId, segment.speakerLabel);
-    labels.set(segment.speakerId, label);
-    return { ...segment, speakerLabel: label };
-  });
-  const speakers = result.speakers.map((speaker) => ({
-    ...speaker,
-    label: labels.get(speaker.id) || speaker.label,
-  }));
-  return {
-    ...result,
-    speakers,
-    segments,
-    text: segments
-      .map(
-        (segment) =>
-          `[${formatTimestamp(segment.start)}] ${segment.speakerLabel}: ${segment.text.trim()}`,
-      )
-      .join("\n"),
-  };
-}
-
-function localizedQualitySpeakerLabel(speakerId: string, fallback: string): string {
-  if (speakerId === "call_user") {
-    return tn("callCapture.speakerYou");
-  }
-  if (speakerId.startsWith("call_guest_")) {
-    const index = Number.parseInt(speakerId.slice("call_guest_".length), 10);
-    if (Number.isFinite(index) && index > 0) {
-      return tn("callCapture.speakerGuestN", { index });
-    }
-  }
-  return fallback;
-}
-
-export function qualityCallHistoryFields(
-  result: QualityCallResult,
-): Pick<HistoryEntry, "mode" | "speakers" | "segments" | "callQuality"> {
-  const replacements = result.tracks.reduce((total, track) => total + track.replacements, 0);
-  return {
-    mode: "speakers",
-    speakers: result.speakers,
-    segments: result.segments,
-    callQuality: {
-      baseModel: result.models.base,
-      donorModel: result.models.donor,
-      replacements,
-      voiceprint: {
-        enabled: result.voiceprint.enabled,
-        matched: result.voiceprint.matched,
-        score: result.voiceprint.score ?? undefined,
-      },
-      tracks: result.tracks.map((track) => ({
-        kind: track.kind,
-        durationSeconds: track.durationSeconds,
-        speechSeconds: track.speechSeconds,
-        units: track.units,
-        replacements: track.replacements,
-      })),
-      warnings: result.warnings.length > 0 ? result.warnings : undefined,
-    },
-  };
 }
 
 async function buildQualityCallCaptureHistoryEntry(

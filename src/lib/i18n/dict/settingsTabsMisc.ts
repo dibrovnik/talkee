@@ -188,6 +188,18 @@ export const settingsTabsMisc = {
     en: "Transcript with timestamps and Guest 1, Guest 2 labels.",
   },
   "fileTab.speaker.nameAria": { ru: "Имя {name}", en: "Name {name}" },
+  "fileTab.quality.toggleTitle": {
+    ru: "Качественный разбор файла",
+    en: "High-quality file transcription",
+  },
+  "fileTab.quality.toggleDesc": {
+    ru: "Тот же каскад GigaAM + Parakeet и разделение говорящих, что и для созвонов. Медленнее обычной расшифровки.",
+    en: "The same GigaAM + Parakeet cascade and speaker separation as calls. Slower than regular transcription.",
+  },
+  "fileTab.quality.missing": {
+    ru: "Для качественного разбора установите GigaAM, Parakeet и компонент разделения говорящих в разделе «Модели».",
+    en: "Install GigaAM, Parakeet and the speaker-separation component in the «Models» section to use high-quality transcription.",
+  },
 
   // Result area
   "fileTab.result.title": { ru: "Результат", en: "Result" },

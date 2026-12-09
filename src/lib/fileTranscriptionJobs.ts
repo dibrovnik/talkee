@@ -155,6 +155,9 @@ export async function executeFileJob(
   const { getSettings, getHistoryEntry } = await import("./store");
   const { fileNameFromPath, transcribeFilePathOnly, toFileTranscriptionErrorMessage } =
     await import("./fileTranscription");
+  const { qualityCallHistoryFields } = await import("./callQuality");
+  const { transcribeFileQuality } = await import("./fileQuality");
+  const { saveAutomaticFileBrief } = await import("./callBrief");
   const previous = request.retryEntryId ? await getHistoryEntry(request.retryEntryId) : null;
   const base: import("./store").HistoryEntry = {
     ...previous,
@@ -183,35 +186,52 @@ export async function executeFileJob(
     if (aborted()) throw new DOMException("Обработка прервана", "AbortError");
     const settings = await getSettings({ reload: true });
     if (aborted()) throw new DOMException("Обработка прервана", "AbortError");
-    const result = await transcribeFilePathOnly({
-      filePath: request.filePath,
-      settings,
-      speakerDiarization: request.mode === "speakers",
-      identifyFirstSpeakerAsUser: request.identifyFirstSpeakerAsUser,
-      onProgress: execution.progress,
-      requestId: nativeRequestId,
-    });
+    let result: FileTranscriptionResult;
+    let quality: import("./callQuality").QualityCallResult | undefined;
+    let sttModel = resolveBatchTranscriptionModel(settings);
+    if (settings.fileQualityMode === true) {
+      const qualityResult = await transcribeFileQuality({
+        filePath: request.filePath,
+        settings,
+        identifyFirstSpeakerAsUser: request.identifyFirstSpeakerAsUser === true,
+        onProgress: execution.progress,
+        requestId: nativeRequestId,
+      });
+      result = qualityResult.transcription;
+      quality = qualityResult.quality;
+      sttModel = qualityResult.quality.models.base;
+    } else {
+      result = await transcribeFilePathOnly({
+        filePath: request.filePath,
+        settings,
+        speakerDiarization: request.mode === "speakers",
+        identifyFirstSpeakerAsUser: request.identifyFirstSpeakerAsUser,
+        onProgress: execution.progress,
+        requestId: nativeRequestId,
+      });
+    }
     if (aborted()) throw new DOMException("Обработка прервана", "AbortError");
-    await finishProcessing(
-      withStatsCompletionMetadata(
-        {
-          ...base,
-          raw: result.text,
-          cleaned: result.text,
-          status: "completed",
-          errorMessage: undefined,
-          processingTime: Date.now() - started,
-          mode: result.mode,
-          speakers: result.speakers,
-          segments: result.segments,
-        },
-        {
-          sttModel: resolveBatchTranscriptionModel(settings),
-          processingTime: Date.now() - started,
-        },
-      ),
+    const completed = withStatsCompletionMetadata(
+      {
+        ...base,
+        raw: result.text,
+        cleaned: result.text,
+        status: "completed" as const,
+        errorMessage: undefined,
+        processingTime: Date.now() - started,
+        mode: result.mode,
+        speakers: result.speakers,
+        segments: result.segments,
+        ...(quality ? qualityCallHistoryFields(quality) : {}),
+      },
+      {
+        sttModel,
+        processingTime: Date.now() - started,
+      },
     );
+    await finishProcessing(completed);
     if (aborted()) throw new DOMException(tn("fileTranscription.interrupted"), "AbortError");
+    void saveAutomaticFileBrief(completed, settings);
     return result;
   } catch (error) {
     const wasAborted = aborted();

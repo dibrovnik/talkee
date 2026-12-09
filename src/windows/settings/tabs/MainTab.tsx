@@ -1202,24 +1202,31 @@ export function MainTab({
                           </div>
 
                           <div className="ui-history-entry__body">
-                            {item.callBrief && (
+                            {(item.callBrief || item.fileBrief) && (
                               <section
                                 className="ui-call-brief"
-                                aria-label={t("summary.callBrief")}
+                                aria-label={
+                                  item.callBrief ? t("summary.callBrief") : t("summary.fileBrief")
+                                }
                               >
                                 <div className="ui-call-brief__header">
-                                  <strong>{t("summary.callBrief")}</strong>
+                                  <strong>
+                                    {item.callBrief
+                                      ? t("summary.callBrief")
+                                      : t("summary.fileBrief")}
+                                  </strong>
                                   <Button
-                                    onClick={() =>
-                                      void copyText(`brief-${item.id}`, item.callBrief ?? "")
-                                    }
+                                    onClick={() => {
+                                      const brief = item.callBrief ?? item.fileBrief ?? "";
+                                      void copyText(`brief-${item.id}`, brief);
+                                    }}
                                   >
                                     {copied === `brief-${item.id}`
                                       ? t("summary.copied")
                                       : t("summary.copy")}
                                   </Button>
                                 </div>
-                                <MarkdownText text={item.callBrief} />
+                                <MarkdownText text={item.callBrief ?? item.fileBrief ?? ""} />
                               </section>
                             )}
                             {isBusy ? (

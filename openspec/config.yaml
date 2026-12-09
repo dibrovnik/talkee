@@ -34,6 +34,7 @@ context: |
     10. native-macos-ui
     11. quick-ai-cleanup-toggle
     12. notch-island-mode
+    13. add-quality-call-transcription
   Do not start a change before all changes it lists under "Depends on" in its proposal are archived.
 
 rules:

@@ -64,6 +64,25 @@ export interface HistoryEntry {
   mode?: "plain" | "speakers";
   speakers?: Speaker[];
   segments?: SpeakerTranscriptSegment[];
+  /** Quality call transcription provenance: cascade models and speaker matching. */
+  callQuality?: {
+    baseModel: string;
+    donorModel: string;
+    replacements: number;
+    voiceprint: {
+      enabled: boolean;
+      matched: boolean;
+      score?: number;
+    };
+    tracks: {
+      kind: "mic" | "system";
+      durationSeconds: number;
+      speechSeconds: number;
+      units: number;
+      replacements: number;
+    }[];
+    warnings?: string[];
+  };
   dictationTranslation?: DictationTranslationMetadata;
   /** Text right before vocabulary normalization, kept only when it differs from raw and result. */
   preVocabularyText?: string;
@@ -303,6 +322,10 @@ export interface AppSettings {
   fileSpeakerDiarization: boolean;
   /** Label remote call participants as Гость 1, Гость 2 when diarization is available. */
   callSpeakerDiarization: boolean;
+  /** Separate quality mode for finished calls: diarization + GigaAM/Parakeet cascade. */
+  callQualityMode: boolean;
+  /** Who normally speaks into the call microphone. */
+  callMicSpeakerMode: CallMicSpeakerMode;
   /**
    * Typing speed in words per minute, used to estimate the time saved by
    * dictation. Optional: undefined means "not measured yet". Persisted values
@@ -357,6 +380,12 @@ const DEFAULT_MAC_HOTKEY = "Command+Shift+Space";
 const DEFAULT_CLEANUP_RECORDING_HOTKEY = "Alt+Command+Space";
 
 export type RecordingHotkeyMode = "hold" | "toggle";
+
+export type CallMicSpeakerMode = "auto" | "onlyMe" | "several";
+
+export function parseCallMicSpeakerMode(value: unknown): CallMicSpeakerMode | undefined {
+  return value === "auto" || value === "onlyMe" || value === "several" ? value : undefined;
+}
 
 export function parseRecordingHotkeyMode(value: unknown): RecordingHotkeyMode {
   return value === "toggle" ? "toggle" : "hold";
@@ -821,6 +850,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   llmLocalModelId: "",
   fileSpeakerDiarization: false,
   callSpeakerDiarization: true,
+  callQualityMode: false,
+  callMicSpeakerMode: "auto",
   translation: {
     widgetEnabled: false,
     active: false,
@@ -1330,6 +1361,8 @@ export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
       typeof raw.fileSpeakerDiarization === "boolean" ? raw.fileSpeakerDiarization : undefined,
     callSpeakerDiarization:
       typeof raw.callSpeakerDiarization === "boolean" ? raw.callSpeakerDiarization : undefined,
+    callQualityMode: typeof raw.callQualityMode === "boolean" ? raw.callQualityMode : undefined,
+    callMicSpeakerMode: parseCallMicSpeakerMode(raw.callMicSpeakerMode),
     translation: parseTranslationSettings(
       raw.translation,
       typeof raw.language === "string" ? raw.language : undefined,

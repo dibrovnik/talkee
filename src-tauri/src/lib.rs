@@ -5,6 +5,7 @@ mod ai;
 mod app_menu;
 mod app_nap;
 mod call_capture;
+mod call_quality;
 mod commands;
 mod download_cancel;
 mod history_storage;
@@ -242,6 +243,10 @@ pub fn run() {
             call_capture::recover_call_capture_sessions,
             call_capture::get_call_capture_status,
             call_capture::get_call_capture_duration_ms,
+            call_quality::transcribe_call_quality,
+            call_quality::get_call_voice_profile,
+            call_quality::enroll_call_voice_profile,
+            call_quality::delete_call_voice_profile,
             live_translation::start_live_translation,
             live_translation::get_live_translation_audio_level,
             live_translation::stop_live_translation,

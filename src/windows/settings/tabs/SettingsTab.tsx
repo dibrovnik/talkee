@@ -8,6 +8,7 @@ import {
 } from "@tauri-apps/plugin-autostart";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
+import { CallQualitySettings } from "../../../components/CallQualitySettings";
 import { DictationHotkeyControl } from "../../../components/DictationHotkeyControl";
 import { LANGUAGES } from "../../../config/languages";
 import { DOCK_VISIBILITY_CHANGED_EVENT, SETTINGS_UPDATED_EVENT } from "../../../lib/hotkeyEvents";
@@ -56,6 +57,10 @@ function settingsToastForPatch(patch: AppSettingsPatch): MsgKey | null {
   if (patch.language !== undefined) return "toast.settings.recognitionLanguage";
   if (patch.micId !== undefined) return "toast.settings.microphone";
   if (patch.callSpeakerDiarization !== undefined) return "toast.settings.diarization";
+  if (patch.callQualityMode !== undefined) {
+    return patch.callQualityMode ? "toast.callQuality.enabled" : "toast.callQuality.disabled";
+  }
+  if (patch.callMicSpeakerMode !== undefined) return "toast.saved";
   if (patch.recordingHotkeyMode !== undefined) return "toast.settings.hotkeyMode";
   if (patch.textDisplay !== undefined) return "toast.settings.textDisplay";
   if (patch.widgetPresentation !== undefined || patch.islandFallback !== undefined) {
@@ -529,6 +534,8 @@ export function SettingsTab() {
           }
         />
       </FormSection>
+
+      <CallQualitySettings settings={settings} update={update} />
 
       <FormSection title={t("settings.hotkey.title")}>
         <FormRow

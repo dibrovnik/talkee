@@ -4,6 +4,13 @@ import { isStreamingLocalSttModel } from "../windows/widget/services/dictationSt
 import { resolveBatchTranscriptionModel } from "../windows/widget/services/transcriptionModel";
 import { saveAutomaticCallBrief } from "./callBrief";
 import {
+  CALL_QUALITY_BASE_MODEL,
+  CALL_QUALITY_DONOR_MODEL,
+  listenCallQualityProgress,
+  type QualityCallResult,
+  transcribeCallQuality,
+} from "./callQuality";
+import {
   type FileTranscriptionProgress,
   type FileTranscriptionResult,
   type FileTranscriptionStatus,
@@ -15,7 +22,12 @@ import {
 import { HISTORY_UPDATED_EVENT } from "./hotkeyEvents";
 import { tn } from "./i18n";
 import { logError, logInfo } from "./logger";
-import { beginProcessing, finishProcessing } from "./processingControl";
+import {
+  beginProcessing,
+  clearNativeFileRequest,
+  finishProcessing,
+  registerNativeFileRequest,
+} from "./processingControl";
 import { withStatsCompletionMetadata } from "./stats";
 import {
   type AppSettings,
@@ -508,6 +520,203 @@ interface TranscribeCallCaptureSessionParams {
   onStarted?: (entryId: string) => void;
 }
 
+export function localizeQualityCallResult(result: QualityCallResult): QualityCallResult {
+  const labels = new Map<string, string>();
+  for (const speaker of result.speakers) {
+    labels.set(speaker.id, localizedQualitySpeakerLabel(speaker.id, speaker.label));
+  }
+  const segments = result.segments.map((segment) => {
+    const label =
+      labels.get(segment.speakerId) ||
+      localizedQualitySpeakerLabel(segment.speakerId, segment.speakerLabel);
+    labels.set(segment.speakerId, label);
+    return { ...segment, speakerLabel: label };
+  });
+  const speakers = result.speakers.map((speaker) => ({
+    ...speaker,
+    label: labels.get(speaker.id) || speaker.label,
+  }));
+  return {
+    ...result,
+    speakers,
+    segments,
+    text: segments
+      .map(
+        (segment) =>
+          `[${formatTimestamp(segment.start)}] ${segment.speakerLabel}: ${segment.text.trim()}`,
+      )
+      .join("\n"),
+  };
+}
+
+function localizedQualitySpeakerLabel(speakerId: string, fallback: string): string {
+  if (speakerId === "call_user") {
+    return tn("callCapture.speakerYou");
+  }
+  if (speakerId.startsWith("call_guest_")) {
+    const index = Number.parseInt(speakerId.slice("call_guest_".length), 10);
+    if (Number.isFinite(index) && index > 0) {
+      return tn("callCapture.speakerGuestN", { index });
+    }
+  }
+  return fallback;
+}
+
+export function qualityCallHistoryFields(
+  result: QualityCallResult,
+): Pick<HistoryEntry, "mode" | "speakers" | "segments" | "callQuality"> {
+  const replacements = result.tracks.reduce((total, track) => total + track.replacements, 0);
+  return {
+    mode: "speakers",
+    speakers: result.speakers,
+    segments: result.segments,
+    callQuality: {
+      baseModel: result.models.base,
+      donorModel: result.models.donor,
+      replacements,
+      voiceprint: {
+        enabled: result.voiceprint.enabled,
+        matched: result.voiceprint.matched,
+        score: result.voiceprint.score ?? undefined,
+      },
+      tracks: result.tracks.map((track) => ({
+        kind: track.kind,
+        durationSeconds: track.durationSeconds,
+        speechSeconds: track.speechSeconds,
+        units: track.units,
+        replacements: track.replacements,
+      })),
+      warnings: result.warnings.length > 0 ? result.warnings : undefined,
+    },
+  };
+}
+
+async function buildQualityCallCaptureHistoryEntry(
+  {
+    session,
+    settings,
+    startedAt,
+    micFile,
+    onStatus,
+    onProgress,
+  }: TranscribeCallCaptureSessionParams,
+  overrides?: {
+    id?: string;
+    timestamp?: string;
+    duration?: number;
+  },
+): Promise<HistoryEntry> {
+  if (!isLocalSttEndpoint(settings.whisperEndpoint || "")) {
+    throw new Error(tn("callQuality.error.localOnly"));
+  }
+  const tracks = session.tracks.filter((track) => track.path?.trim());
+  if (tracks.length === 0) {
+    throw new Error(tn("callCapture.errNoSavedTracks"));
+  }
+  if (micFile) {
+    void logInfo(
+      "CALL_CAPTURE",
+      "Quality call has an unsaved WebView mic file; processing the saved tracks only",
+    );
+  }
+
+  const id = overrides?.id ?? crypto.randomUUID();
+  const requestId = crypto.randomUUID();
+  const timestamp = overrides?.timestamp ?? new Date().toISOString();
+  const duration = overrides?.duration ?? 0;
+  const processingTime = startedAt ? Date.now() - startedAt : undefined;
+
+  registerNativeFileRequest(id, requestId);
+  const unlisten = await listenCallQualityProgress(requestId, (progress) => {
+    onStatus?.(progress.status);
+    onProgress?.(progress);
+  });
+
+  try {
+    onStatus?.("preparing");
+    onProgress?.({
+      status: "preparing",
+      currentChunk: 0,
+      totalChunks: 0,
+      message: tn("callQuality.progress.preparing"),
+    });
+    void logInfo(
+      "CALL_CAPTURE",
+      `Quality call finalization started, tracks=${tracks.map((track) => track.kind).join("+")}`,
+    );
+
+    const result = await transcribeCallQuality({
+      requestId,
+      language: settings.language,
+      tracks: tracks.map((track) => ({
+        kind: track.kind,
+        path: track.path,
+      })),
+      localModelsDir: settings.localModelsDir || null,
+      baseModel: CALL_QUALITY_BASE_MODEL,
+      donorModel: CALL_QUALITY_DONOR_MODEL,
+      useVoiceProfile: true,
+      micSpeakerMode: settings.callMicSpeakerMode,
+    });
+
+    const localized = localizeQualityCallResult(result);
+    const text = localized.text.trim();
+    if (!text) {
+      throw new Error(tn("callCapture.errNoSpeech"));
+    }
+
+    onStatus?.("assembling");
+    onProgress?.({
+      status: "assembling",
+      currentChunk: 0,
+      totalChunks: 0,
+      message: tn("callQuality.progress.assembling"),
+    });
+
+    const replacements = localized.tracks.reduce((total, track) => total + track.replacements, 0);
+    const entry: HistoryEntry = withStatsCompletionMetadata(
+      {
+        id,
+        timestamp,
+        duration,
+        raw: text,
+        cleaned: text,
+        source: "call",
+        fileName: tn("callCapture.fileName"),
+        status: "completed",
+        processingTime,
+        ...qualityCallHistoryFields(localized),
+        callSessionId: session.id,
+        callTracks: session.tracks.map((track) => ({
+          kind: track.kind,
+          label: track.label,
+          path: track.path,
+        })),
+      },
+      {
+        sttModel: result.models.base,
+        processingTime,
+      },
+    );
+
+    onStatus?.("done");
+    onProgress?.({
+      status: "done",
+      currentChunk: 0,
+      totalChunks: 0,
+      message: tn("callQuality.progress.done"),
+    });
+    void logInfo(
+      "CALL_CAPTURE",
+      `Quality call finalization completed, replacements=${replacements}, voiceprint=${result.voiceprint.matched}`,
+    );
+    return entry;
+  } finally {
+    unlisten();
+    clearNativeFileRequest(id);
+  }
+}
+
 async function buildCallCaptureHistoryEntry(
   {
     session,
@@ -523,6 +732,13 @@ async function buildCallCaptureHistoryEntry(
     duration?: number;
   },
 ): Promise<HistoryEntry> {
+  if (settings.callQualityMode) {
+    return buildQualityCallCaptureHistoryEntry(
+      { session, settings, startedAt, micFile, onStatus, onProgress },
+      overrides,
+    );
+  }
+
   const orderedTracks = [...session.tracks].sort((left, right) => {
     if (left.kind === right.kind) return 0;
     return left.kind === "mic" ? -1 : 1;
@@ -893,7 +1109,9 @@ export async function transcribeCallCaptureSession(
     "CALL_CAPTURE",
     `Finalizing call session=${params.session.id}, tracks=${params.session.tracks
       .map((track) => track.kind)
-      .join("+")}, diarization=${params.settings.callSpeakerDiarization === true}`,
+      .join(
+        "+",
+      )}, diarization=${params.settings.callSpeakerDiarization === true}, quality=${params.settings.callQualityMode === true}`,
   );
 
   try {
@@ -933,7 +1151,9 @@ export async function transcribeCallCaptureSession(
       ...baseEntry,
       status: "failed",
       callCapturePhase: undefined,
-      errorMessage: tn("callCapture.errProcessRetry"),
+      errorMessage: params.settings.callQualityMode
+        ? errorMessage(error)
+        : tn("callCapture.errProcessRetry"),
     };
     await finishProcessing(failed);
     return failed;

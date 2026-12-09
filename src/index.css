@@ -2882,6 +2882,39 @@ details summary:focus {
   color: var(--label-2);
 }
 
+.ui-call-quality-models,
+.ui-call-voice-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.ui-call-quality-model,
+.ui-call-voice-profile__status,
+.ui-call-voice-profile__actions,
+.ui-call-voice-profile__recording {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ui-call-quality-model__error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: var(--fs-caption);
+  text-align: right;
+}
+
+.ui-call-voice-profile__error {
+  max-width: 320px;
+  color: var(--danger);
+  font-size: var(--fs-callout);
+  text-align: right;
+}
+
 /* Shared popover list item, used by the language and microphone pickers. */
 .ui-menu-item {
   display: flex;
@@ -6406,4 +6439,19 @@ html[data-window="settings"] .ui-skeleton--line.is-short {
 
 html[data-window="settings"] .ui-dialog-content .ui-slide-confirm {
   margin-inline: auto;
+}
+
+.ui-call-quality-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: var(--fs-callout);
+  color: var(--label-2);
+}
+
+.ui-call-quality-meta__warning {
+  flex-basis: 100%;
+  color: var(--danger);
 }

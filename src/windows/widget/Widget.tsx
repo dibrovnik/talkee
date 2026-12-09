@@ -2231,6 +2231,7 @@ export function Widget(): ReactNode {
       lockedRecording={lockedRecording}
       displayCallState={displayCallState}
       callError={callError}
+      callProgress={fileProgress}
       callBubbleDisabled={callBubbleDisabled}
       handleCallBubbleClick={handleCallBubbleClick}
       liveTranslationVisible={liveTranslationVisible}

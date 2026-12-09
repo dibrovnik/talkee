@@ -74,6 +74,7 @@ import {
 } from "../../../lib/store";
 import { isSummaryAvailable } from "../../../lib/summarize";
 import { formatDurationMs } from "../../../lib/utils";
+import { Badge } from "../../../ui/Badge";
 import { Button } from "../../../ui/Button";
 import { Dialog } from "../../../ui/Dialog";
 import { SegmentedControl } from "../../../ui/SegmentedControl";
@@ -1291,6 +1292,30 @@ export function MainTab({
                                     }}
                                   />
                                 )}
+                              </div>
+                            ) : null}
+                            {isExpanded && fullEntry?.callQuality ? (
+                              <div className="ui-call-quality-meta">
+                                <Badge>{t("mainTab.callQuality.summary")}</Badge>
+                                <span>
+                                  {t("mainTab.callQuality.replacements", {
+                                    count: fullEntry.callQuality.replacements,
+                                  })}
+                                </span>
+                                <Badge
+                                  variant={
+                                    fullEntry.callQuality.voiceprint.matched ? "success" : "neutral"
+                                  }
+                                >
+                                  {fullEntry.callQuality.voiceprint.matched
+                                    ? t("mainTab.callQuality.voiceprintMatched")
+                                    : t("mainTab.callQuality.voiceprintNotMatched")}
+                                </Badge>
+                                {fullEntry.callQuality.warnings?.map((warning) => (
+                                  <span key={warning} className="ui-call-quality-meta__warning">
+                                    {warning}
+                                  </span>
+                                ))}
                               </div>
                             ) : null}
                           </div>

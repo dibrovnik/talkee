@@ -106,6 +106,53 @@ POST /v1/audio/transcriptions
 }
 ```
 
+## Diarization runtime API
+
+`talkee-diarize` runs on its managed loopback port (default `8003`) and exposes:
+
+```text
+GET  /health
+GET  /v1/models
+POST /v1/models/:model
+POST /v1/audio/diarization
+POST /v1/audio/embedding
+```
+
+`GET /health` returns `runtime: "talkee-diarize"`, `engine: "sherpa-onnx"` and
+`api_version: 2`. Talkee treats an older runtime as stale and restarts it, so a
+cached sidecar from an earlier app version cannot be reused without the
+embedding endpoint.
+
+`POST /v1/audio/diarization` accepts a 16 kHz mono PCM16 WAV. With the form field
+`embeddings=true` it also returns one CAM++ embedding per speaker cluster:
+
+```json
+{
+  "segments": [{ "start": 0.0, "end": 5.1, "speakerId": "SPEAKER_00" }],
+  "speakers": [
+    { "id": "SPEAKER_00", "embedding": [0.01, -0.02], "speechSeconds": 5.1 }
+  ]
+}
+```
+
+`POST /v1/audio/embedding` accepts the same WAV contract and returns one
+normalized embedding for voice-profile enrollment:
+
+```json
+{
+  "embedding": [0.01, -0.02],
+  "dim": 192,
+  "modelId": "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced",
+  "durationSeconds": 20.0
+}
+```
+
+The CAM++ model is downloaded lazily only when an embedding is requested.
+Diarization clustering uses cosine distance (`FastClusteringConfig.threshold`),
+so the current threshold is `0.5`; voiceprint identification uses cosine
+similarity (`0.62` with a `0.03` runner-up margin). The managed Python venv pins
+`sherpa-onnx==2.0.3`, the version used to verify these scripts.
+
 ### Подсказки словаря
 
 В managed Whisper поле HTTP prompt подключено к WhisperRunOptions.initial_prompt.

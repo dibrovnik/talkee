@@ -26,6 +26,12 @@ Talkee — macOS-приложение (Apple Silicon): Rust-бэкенд Tauri v
 | `local_translator/text_units.rs` | Разбиение текста на проверяемые единицы перевода. | `split_text_units` |
 | `call_capture.rs` | Захват микрофона и системного звука macOS, сборка транскрипта созвона. | `start_call_capture`, `stop_call_capture`, `pause_call_capture_mic`, `resume_call_capture_mic`, `recover_call_capture_sessions`, `checkpoint_call_transcription` |
 | `call_capture/microphone.rs` | Сбор дорожки микрофона внутри сессии созвона. | внутренний API записи |
+| `call_quality/mod.rs` | Отдельный качественный разбор созвонов: предпосылки, прогресс, оркестрация диаризации, двух проходов STT и сборки. | `transcribe_call_quality`, `get_call_voice_profile`, `enroll_call_voice_profile`, `delete_call_voice_profile` |
+| `call_quality/cascade.rs` | Детерминированный каскад GigaAM → Parakeet: фонетические ключи, выравнивание слов, безопасные латинские замены. | `cascade_text`, `phonetic_key`, `sound_similarity` |
+| `call_quality/units.rs` | Нарезка дорожки по репликам говорящих и WAV-фрагменты 16 kHz mono PCM16. | `plan_units`, `slice_wav_bytes` |
+| `call_quality/merge.rs` | Хронологическая сборка дорожек, сквозные метки гостей и `Вы`. | `merge_tracks` |
+| `call_quality/diarization.rs` | Локальный клиент диаризации и голосовых embedding-ов. | `diarize_wav`, `compute_embedding` |
+| `call_quality/voiceprint.rs` | Локальный профиль голоса: версия, embeddings, порог, атомарное хранение и удаление. | `status`, `enroll`, `remove`, `best_cluster_match` |
 | `native_voice_recorder.rs` | Нативная запись микрофона (`cpal`), WAV 16 kHz mono PCM16. | `start_native_voice_recording`, `stop_native_voice_recording`, `pause_native_voice_recording`, `resume_native_voice_recording` |
 | `media/` | Подготовка и конвертация медиа, probe, чанкинг, запуск ffmpeg. | `prepare_media_for_transcription` |
 | `media/ffmpeg.rs` | Обёртка вызовов ffmpeg и тайминги. | конвертация/чанкинг |
@@ -77,7 +83,9 @@ Talkee — macOS-приложение (Apple Silicon): Rust-бэкенд Tauri v
 | `fileTranscription.ts` | Native path client; повтор файлов отправляется владельцу задач. |
 | `fileTranscriptionJobs.ts` | Единственный widget-owned runner: очередь, дедупликация jobId, snapshots, история до inference, терминальные состояния. |
 | `fileTranscriptionJobClient.ts` | Подписка settings на versioned snapshots, запросы start/cancel без ключей API. |
-| `callCapture.ts` | Клиент захвата созвонов и сборка транскрипта. |
+| `callCapture.ts` | Клиент захвата созвонов и сборка транскрипта; ветка качественного режима. |
+| `callQuality.ts` | Типы и IPC-клиент качественного разбора, подписка на `call-quality-progress`. |
+| `callVoiceProfile.ts` | Запись образца голоса через `MediaRecorder`, IPC профиля и удаление. |
 | `realtimeModels.ts` | Каталог realtime-адаптеров и проверка capability. |
 | `localLlmSelection.ts` | Выбор и отключение локальной текстовой модели. |
 | `onboarding.ts` | Логика первого запуска и проверочной фразы. |
@@ -107,7 +115,7 @@ Talkee — macOS-приложение (Apple Silicon): Rust-бэкенд Tauri v
 | --- | --- |
 | Общие контролы и модалки | `SlideOverModal`, `RowActionsMenu`, `SummaryModal`. Примитивы (`Button`, `PopUpButton`, `FormSection` и др.) — в `src/ui/`. |
 | Горячие клавиши | `DictationHotkeyControl`, `HotkeyKeycaps`, `useLiveHotkeyPreview`. |
-| Модели и разрешения | `LocalLlmModels`, `LocalSttModelCard`, `ModelCardDisclosureButton`, `PermissionScreen`. |
+| Модели и разрешения | `LocalLlmModels`, `LocalSttModelCard`, `ModelCardDisclosureButton`, `PermissionScreen`, `CallQualitySettings`. |
 | История, запись и статистика | `HistoryAudioTrack`, `Waveform`, `SpeakerNameInput`, `TranscriptionStatsPanel`, `TypingSpeedTest`. |
 | Онбординг | `onboarding/OnboardingFlow`, `OnboardingShell`, `OnboardingModelStep`, `OnboardingTestStep`, `OnboardingConfetti`. |
 

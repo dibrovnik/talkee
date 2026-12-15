@@ -112,7 +112,11 @@ pub fn split_turns(turns: &[SpeechTurn], max_seconds: f64) -> Vec<SpeechUnit> {
 
         let mut start = turn.start;
         while start < turn.end {
-            let end = (start + limit).min(turn.end);
+            let mut end = (start + limit).min(turn.end);
+            // Share the last window instead of discarding a short trailing word.
+            if turn.end > end && turn.end - end < MIN_UNIT_SECONDS {
+                end = start + (turn.end - start) / 2.0;
+            }
             if end - start >= MIN_UNIT_SECONDS {
                 units.push(SpeechUnit {
                     start,
@@ -256,6 +260,14 @@ mod tests {
             10.0,
         );
         assert_eq!(turns, vec![turn(0.0, 1.0, "A"), turn(9.0, 10.0, "B")]);
+    }
+
+    #[test]
+    fn preserves_short_tail() {
+        let units = plan_units(&[turn(0.0, 20.15, "A")], 21.0);
+        assert_eq!(units.len(), 2);
+        assert_eq!(units[0].end, units[1].start);
+        assert_eq!(units[1].end, 20.15);
     }
 
     #[test]

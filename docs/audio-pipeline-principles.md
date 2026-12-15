@@ -456,13 +456,26 @@ It must not change ordinary dictation, file transcription or live translation.
 - Each track is normalized to 16 kHz mono PCM16. Diarization runs before STT and
   returns turns plus one CAM++ embedding per cluster. Adjacent same-speaker turns
   are merged (gap < 0.8 s), fragments < 0.35 s are dropped and long turns are
-  split at 20 s.
+  split at 20 s, sharing a short final tail across the last two slices.
+- Quality files and calls consolidate similar CAM++ clusters against stable
+  anchors (cosine ≥ 0.75). Without a profile the sidecar only uses an already
+  cached speaker model. Separate speakers are not capped.
+- Quality calls suppress mic duplicates using both speaker similarity and
+  temporal coverage. Before both ASR passes, a normalized LMS filter estimates
+  speaker leakage from aligned system audio in memory. It rechecks delay each
+  second and keeps the original 50 ms blocks when residual energy is high.
+  Saved source tracks, live captions and standalone files are never filtered.
 - Speech units are transcribed twice with identical WAV slices. The runtime has
   a single-model cache, so run one complete GigaAM pass and then one complete
   Parakeet pass for each track instead of alternating models per unit.
 - The cascade is text-only and deterministic. GigaAM is authoritative; Parakeet
   may replace a span only when it is entirely Latin, the base span has no
   service words, no digits are lost and phonetic similarity is at least 0.4.
+  A separate Russian time check handles repeated full hours. Within ten
+  minutes, if both models previously agreed on the same speaker's exact hour
+  and Parakeet repeats that hour without minutes at sentence end, discard
+  conflicting trailing minutes from GigaAM. Automatic briefs flag competing
+  minute values in the same hour and mark unsupported times for review.
 - A locally enrolled voice profile is compared with cluster embeddings by cosine
   similarity (threshold 0.62, minimum 1.5 s of cluster speech, 0.03 margin over
   the runner-up). Only the best confident cluster becomes 「Вы」; otherwise the

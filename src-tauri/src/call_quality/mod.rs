@@ -3,7 +3,10 @@
 
 mod cascade;
 mod diarization;
+mod echo;
 mod merge;
+mod reconcile;
+mod times;
 mod units;
 mod voiceprint;
 
@@ -296,6 +299,10 @@ pub async fn transcribe_call_quality(
         if let Some(warning) = profile_warning {
             warnings.push(warning);
         }
+        prepared_tracks.push(prepared);
+    }
+    reconcile::suppress_echo(&mut prepared_tracks);
+    for prepared in &prepared_tracks {
         if !prepared.units.is_empty() {
             progress.total_units += prepared.units.len();
             progress.total_audio_seconds += prepared
@@ -304,7 +311,6 @@ pub async fn transcribe_call_quality(
                 .map(units::SpeechUnit::duration_seconds)
                 .sum::<f64>();
         }
-        prepared_tracks.push(prepared);
     }
 
     if prepared_tracks.iter().all(|track| track.units.is_empty()) {
@@ -343,7 +349,11 @@ pub async fn transcribe_call_quality(
         donor_model: &donor_model,
     };
 
-    for track in prepared_tracks {
+    let system_path = prepared_tracks
+        .iter()
+        .find(|t| t.kind == merge::TrackKind::System)
+        .map(|t| t.wav_path.as_path());
+    for track in &prepared_tracks {
         let is_mic = track.kind == merge::TrackKind::Mic;
         let mut user_cluster = if is_mic {
             mic_voice_match
@@ -392,7 +402,7 @@ pub async fn transcribe_call_quality(
         }
 
         let (transcription, track_warnings) =
-            transcribe_track(&app, &stt_config, &track, &job, &mut progress).await?;
+            transcribe_track(&app, &stt_config, track, system_path, &job, &mut progress).await?;
         warnings.extend(track_warnings);
 
         let mut segments = transcription.segments;
@@ -583,7 +593,7 @@ pub async fn transcribe_file_quality(
         donor_model: &donor_model,
     };
     let (transcription, track_warnings) =
-        transcribe_track(&app, &stt_config, &prepared, &job, &mut progress).await?;
+        transcribe_track(&app, &stt_config, &prepared, None, &job, &mut progress).await?;
     warnings.extend(track_warnings);
 
     progress.emit(
@@ -712,8 +722,13 @@ async fn prepare_track(
     let wav_path = prepared.path;
     let duration_seconds = units::wav_duration_seconds(&wav_path)?;
     let mut warning = None;
-    let output = match diarization::diarize_wav(app, local_models_dir, &wav_path, with_embeddings)
-        .await
+    let mut output = match diarization::diarize_wav(
+        app,
+        local_models_dir,
+        &wav_path,
+        with_embeddings,
+    )
+    .await
     {
         Ok(output) => output,
         Err(error) if is_no_speech_error(&error) => diarization::DiarizationOutput {
@@ -748,6 +763,7 @@ async fn prepare_track(
         }
         Err(error) => return Err(error),
     };
+    reconcile::consolidate(&mut output);
     let turns = output
         .turns
         .iter()
@@ -786,10 +802,23 @@ async fn transcribe_track(
     app: &AppHandle,
     config: &QualitySttConfig<'_>,
     track: &PreparedTrack,
+    system_path: Option<&Path>,
     job: &file_jobs::FileJobGuard,
     progress: &mut ProgressState,
 ) -> Result<(TrackTranscription, Vec<String>), String> {
-    let samples = units::read_pcm16_mono_16k(&track.wav_path)?;
+    let mut samples = units::read_pcm16_mono_16k(&track.wav_path)?;
+    if track.kind == merge::TrackKind::Mic && !track.units.is_empty() {
+        if let Some(path) = system_path {
+            let reference = units::read_pcm16_mono_16k(path)?;
+            let mut changed = 0;
+            let block = 10 * units::STT_SAMPLE_RATE as usize;
+            for (mic, system) in samples.chunks_mut(block).zip(reference.chunks(block)) {
+                job.check()?;
+                changed += echo::clean(mic, system);
+            }
+            logger::log_info("CALL_QUALITY", &format!("echo_filtered_samples={changed}"));
+        }
+    }
     let base_request = stt_request(config.base_model, config.language, config.local_models_dir);
     let donor_request = stt_request(config.donor_model, config.language, config.local_models_dir);
     let mut warnings = Vec::<String>::new();
@@ -872,6 +901,7 @@ async fn transcribe_track(
     let mut segments = Vec::<merge::RawSegment>::new();
     let mut replacements = 0usize;
     let mut speech_seconds = 0.0f64;
+    let mut confirmed_hours = times::ConfirmedHours::default();
     for ((unit, base_text), donor_text) in track.units.iter().zip(base_texts).zip(donor_texts) {
         let (text, applied) = if base_text.trim().is_empty() {
             (donor_text, 0usize)
@@ -879,7 +909,10 @@ async fn transcribe_track(
             (base_text, 0usize)
         } else {
             let result = cascade::cascade_text(&base_text, &donor_text);
-            (result.text, result.replacements.len())
+            (
+                confirmed_hours.check(&unit.speaker_id, unit.start, &result.text, &donor_text),
+                result.replacements.len(),
+            )
         };
         let text = text.trim().to_string();
         replacements += applied;

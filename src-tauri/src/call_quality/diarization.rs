@@ -97,9 +97,10 @@ pub async fn diarize_wav(
     let mut form = multipart::Form::new()
         .part("file", file_part)
         .text("model", local_stt::LOCAL_DIARIZATION_MODEL_ID.to_string());
-    if with_embeddings {
-        form = form.text("embeddings", "true".to_string());
-    }
+    form = form.text(
+        "embeddings",
+        if with_embeddings { "true" } else { "cached" },
+    );
 
     logger::log_info(
         "CALL_QUALITY",

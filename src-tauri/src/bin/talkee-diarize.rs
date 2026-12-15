@@ -793,7 +793,21 @@ fn diarize(
             format!("Не удалось сохранить WAV для diarization: {}", err),
         )
     })?;
-    let result = run_sherpa_diarization(config, &input_path, with_embeddings);
+    let cached = multipart
+        .fields
+        .get("embeddings")
+        .is_some_and(|v| v == "cached")
+        && voiceprint_path(config)
+            .metadata()
+            .is_ok_and(|m| m.len() >= MIN_VOICEPRINT_BYTES);
+    let result =
+        run_sherpa_diarization(config, &input_path, with_embeddings || cached).or_else(|error| {
+            if cached {
+                run_sherpa_diarization(config, &input_path, false)
+            } else {
+                Err(error)
+            }
+        });
     let _ = fs::remove_file(&input_path);
     result
 }

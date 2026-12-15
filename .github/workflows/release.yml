@@ -64,7 +64,7 @@ jobs:
   build:
     name: Build macos
     needs: verify-preflight
-    runs-on: macos-14
+    runs-on: macos-15
 
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"

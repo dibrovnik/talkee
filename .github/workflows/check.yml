@@ -86,10 +86,26 @@ jobs:
           components: rustfmt, clippy
 
       # llama-cpp-sys (bindgen + CMake) needs libclang and CMake on Windows.
-      - name: Install LLVM and CMake
+      # The windows-2022 runner usually ships both; fall back to Chocolatey.
+      - name: Configure Windows native toolchain
+        shell: pwsh
         run: |
-          winget install --id LLVM.LLVM -e --accept-package-agreements --accept-source-agreements --silent
-          winget install --id Kitware.CMake -e --accept-package-agreements --accept-source-agreements --silent
+          $llvmDir = 'C:\Program Files\LLVM\bin'
+          if (-not (Test-Path (Join-Path $llvmDir 'libclang.dll'))) {
+            choco install llvm --no-progress -y
+          }
+          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            choco install cmake --no-progress -y
+          }
+          if (-not (Test-Path (Join-Path $llvmDir 'libclang.dll'))) {
+            throw 'LLVM libclang.dll is not available on the runner'
+          }
+          "LIBCLANG_PATH=$llvmDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $llvmDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $cmakeDir = 'C:\Program Files\CMake\bin'
+          if (Test-Path (Join-Path $cmakeDir 'cmake.exe')) {
+            $cmakeDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          }
 
       - name: Cache Bun dependencies
         uses: actions/cache@v4

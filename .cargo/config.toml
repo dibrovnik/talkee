@@ -6,6 +6,8 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 [env]
 # Force the static MSVC CRT for the CMake-built dependencies (ct2rs and
-# llama-cpp-sys-2) through a toolchain file; `relative = true` resolves the
-# value against this `.cargo` directory so the path stays portable.
-CMAKE_TOOLCHAIN_FILE = { value = ".cargo/windows-msvc-static-crt.cmake", relative = true }
+# llama-cpp-sys-2) through a toolchain file. The cmake crate looks up
+# `CMAKE_TOOLCHAIN_FILE_<target>` first, so this only affects the Windows MSVC
+# target and leaves macOS CMake builds untouched. `relative = true` resolves
+# the value against the repository root.
+CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc = { value = ".cargo/windows-msvc-static-crt.cmake", relative = true }

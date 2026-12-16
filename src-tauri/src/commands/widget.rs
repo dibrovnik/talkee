@@ -555,9 +555,8 @@ fn order_widget_window_front(app: &AppHandle) -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
 
-        return rx
-            .recv()
-            .map_err(|e| format!("Failed to receive widget activation result: {}", e))?;
+        rx.recv()
+            .map_err(|e| format!("Failed to receive widget activation result: {}", e))?
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -628,9 +627,8 @@ fn resize_widget_window(
         })
         .map_err(|e| e.to_string())?;
 
-        return rx
-            .recv()
-            .map_err(|e| format!("Failed to receive resize result: {}", e))?;
+        rx.recv()
+            .map_err(|e| format!("Failed to receive resize result: {}", e))?
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -20,7 +20,7 @@ fn ensure_input_event_permission() -> Result<(), String> {
         if trusted {
             return Ok(());
         }
-        return Err("Accessibility permission is required to paste text into other apps".into());
+        Err("Accessibility permission is required to paste text into other apps".into())
     }
     #[cfg(not(target_os = "macos"))]
     Ok(())

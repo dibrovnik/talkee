@@ -27,6 +27,7 @@ fn ffmpeg_candidates() -> Vec<PathBuf> {
 
 #[cfg(debug_assertions)]
 fn system_ffmpeg_command(program: &Path) -> Command {
+    #[allow(unused_mut)]
     let mut command = Command::new(program);
     #[cfg(windows)]
     {

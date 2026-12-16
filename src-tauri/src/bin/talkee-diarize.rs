@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The sidecar itself is a GUI-subsystem binary, so console children
 /// (python/tar/sherpa) would otherwise allocate a visible console.
 fn child_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
     let mut command = std::process::Command::new(program);
     #[cfg(windows)]
     {

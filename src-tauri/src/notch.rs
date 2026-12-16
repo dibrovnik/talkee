@@ -196,10 +196,10 @@ pub async fn get_island_availability(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, fallback);
-        return Ok(IslandAvailability {
+        Ok(IslandAvailability {
             has_notch_screen: false,
             active_anchor: None,
-        });
+        })
     }
     #[cfg(target_os = "macos")]
     {
@@ -229,13 +229,8 @@ pub async fn get_island_availability(
             let _ = tx.send(result);
         })
         .map_err(|e| e.to_string())?;
-        return rx.await.map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())?
     }
-    #[allow(unreachable_code)]
-    Ok(IslandAvailability {
-        has_notch_screen: false,
-        active_anchor: None,
-    })
 }
 
 #[cfg(test)]

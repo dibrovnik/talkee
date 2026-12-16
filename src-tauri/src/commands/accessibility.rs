@@ -103,7 +103,7 @@ pub async fn check_accessibility_permission() -> Result<bool, String> {
         if trusted {
             return Ok(true);
         }
-        return Ok(unsafe { AXIsProcessTrusted() != 0 });
+        Ok(unsafe { AXIsProcessTrusted() != 0 })
     }
     #[cfg(not(target_os = "macos"))]
     Ok(true)
@@ -158,7 +158,7 @@ pub async fn check_reduce_transparency() -> Result<bool, String> {
             }
             objc2::msg_send![workspace, accessibilityDisplayShouldReduceTransparency]
         };
-        return Ok(reduce.as_bool());
+        Ok(reduce.as_bool())
     }
     #[cfg(not(target_os = "macos"))]
     Ok(false)

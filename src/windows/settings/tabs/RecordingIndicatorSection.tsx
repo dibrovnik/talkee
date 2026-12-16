@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 import { useI18n } from "../../../lib/i18n";
 import { IconCheck, IconCopy, IconPlayerPlay, IconSquare } from "../../../lib/icons";
+import { isWindows } from "../../../lib/platform";
 import type { AppSettings } from "../../../lib/store";
 import "../../../styles/island.css";
 import { Button } from "../../../ui/Button";
@@ -59,6 +60,10 @@ export function RecordingIndicatorSection({
   const [hasNotchScreen, setHasNotchScreen] = useState(true);
 
   useEffect(() => {
+    if (isWindows()) {
+      setHasNotchScreen(false);
+      return;
+    }
     let disposed = false;
     void invoke<IslandAvailability>("get_island_availability", { fallback })
       .then((availability) => {
@@ -72,22 +77,28 @@ export function RecordingIndicatorSection({
     };
   }, [fallback]);
 
+  const windows = isWindows();
+
   return (
     <FormSection title={t("settings.indicator.title")}>
-      <FormRow
-        label={t("settings.indicator.title")}
-        control={
-          <SegmentedControl
-            ariaLabel={t("settings.indicator.title")}
-            value={presentation}
-            onChange={onPresentationChange}
-            options={[
-              { value: "pill", label: t("settings.indicator.pill") },
-              { value: "island", label: t("settings.indicator.island") },
-            ]}
-          />
-        }
-      />
+      {/* The notch island presentation only exists on macOS; Windows always
+          shows the pill, so the switcher and its fallback row are hidden. */}
+      {!windows && (
+        <FormRow
+          label={t("settings.indicator.title")}
+          control={
+            <SegmentedControl
+              ariaLabel={t("settings.indicator.title")}
+              value={presentation}
+              onChange={onPresentationChange}
+              options={[
+                { value: "pill", label: t("settings.indicator.pill") },
+                { value: "island", label: t("settings.indicator.island") },
+              ]}
+            />
+          }
+        />
+      )}
       <IndicatorDemo presentation={presentation} textDisplay={textDisplay} />
       {!hasNotchScreen && (
         <div
@@ -111,20 +122,22 @@ export function RecordingIndicatorSection({
           />
         }
       />
-      <FormRow
-        label={t("settings.indicator.fallback")}
-        control={
-          <PopUpButton
-            ariaLabel={t("settings.indicator.fallback")}
-            value={fallback}
-            onChange={(value) => onFallbackChange(value === "pill" ? "pill" : "island")}
-            options={[
-              { value: "island", label: t("settings.indicator.fallbackIsland") },
-              { value: "pill", label: t("settings.indicator.fallbackPill") },
-            ]}
-          />
-        }
-      />
+      {!windows && (
+        <FormRow
+          label={t("settings.indicator.fallback")}
+          control={
+            <PopUpButton
+              ariaLabel={t("settings.indicator.fallback")}
+              value={fallback}
+              onChange={(value) => onFallbackChange(value === "pill" ? "pill" : "island")}
+              options={[
+                { value: "island", label: t("settings.indicator.fallbackIsland") },
+                { value: "pill", label: t("settings.indicator.fallbackPill") },
+              ]}
+            />
+          }
+        />
+      )}
     </FormSection>
   );
 }

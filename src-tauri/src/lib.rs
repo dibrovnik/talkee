@@ -1,7 +1,8 @@
-#[cfg(not(target_os = "macos"))]
-compile_error!("talkee supports macOS only");
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+compile_error!("talkee supports macOS and Windows only");
 
 mod ai;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod app_menu;
 mod app_nap;
 mod call_capture;
@@ -20,8 +21,10 @@ mod local_translator;
 mod logger;
 mod media;
 mod native_voice_recorder;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod notch;
 mod paste;
+mod processes;
 mod prompt_config;
 pub mod realtime;
 mod settings_store;
@@ -31,7 +34,9 @@ mod tray;
 mod vocabulary;
 
 use commands::{accessibility, dock, runtime_info, settings_window, widget};
-use tauri::{Manager, RunEvent};
+use tauri::Manager;
+#[cfg(target_os = "macos")]
+use tauri::RunEvent;
 use tauri_plugin_autostart::ManagerExt;
 
 /// Passed by the login item so an autostart launch can skip the settings window.
@@ -64,11 +69,19 @@ fn refresh_autostart_registration(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+
+    // The native application menu bar is a macOS concept; Windows uses the
+    // tray menu and the settings window instead.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .menu(app_menu::build)
+            .on_menu_event(app_menu::handle_event);
+    }
 
     builder
-        .menu(app_menu::build)
-        .on_menu_event(app_menu::handle_event)
         .on_window_event(|window, event| {
             if window.label() == "settings" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -311,6 +324,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Talkee")
         .run(|app, event| {
+            // Dock-icon reopen (clicking the app icon while it has no visible
+            // windows) is macOS-only; Windows launches always open settings
+            // through the normal startup path.
+            #[cfg(target_os = "macos")]
             if let RunEvent::Reopen { .. } = event {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -322,6 +339,8 @@ pub fn run() {
                     }
                 });
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
         });
 }
 

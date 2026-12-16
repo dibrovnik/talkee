@@ -1,27 +1,34 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc;
 
+#[cfg(target_os = "macos")]
 use objc2::runtime::{AnyObject, Bool};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::logger;
 
+#[cfg(target_os = "macos")]
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
 }
 
 fn ensure_input_event_permission() -> Result<(), String> {
-    let trusted = unsafe { AXIsProcessTrusted() != 0 };
-    if trusted {
-        return Ok(());
+    #[cfg(target_os = "macos")]
+    {
+        let trusted = unsafe { AXIsProcessTrusted() != 0 };
+        if trusted {
+            return Ok(());
+        }
+        return Err("Accessibility permission is required to paste text into other apps".into());
     }
-
-    Err("Accessibility permission is required to paste text into other apps".into())
+    #[cfg(not(target_os = "macos"))]
+    Ok(())
 }
 
 static LAST_EXTERNAL_APP: AtomicI32 = AtomicI32::new(0);
 
+#[cfg(target_os = "macos")]
 fn frontmost_app_pid() -> Option<i32> {
     unsafe {
         let workspace: *mut AnyObject =
@@ -31,6 +38,71 @@ fn frontmost_app_pid() -> Option<i32> {
         }
         let app: *mut AnyObject = objc2::msg_send![workspace, frontmostApplication];
         (!app.is_null()).then(|| objc2::msg_send![app, processIdentifier])
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn frontmost_app_pid() -> Option<i32> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        i32::try_from(pid).ok().filter(|pid| *pid > 0)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn frontmost_app_pid() -> Option<i32> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+thread_local! {
+    static FOUND_HWND: std::cell::RefCell<Option<windows::Win32::Foundation::HWND>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_os = "windows")]
+fn activate_pid(pid: i32) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
+    };
+
+    unsafe extern "system" fn enum_proc(
+        hwnd: HWND,
+        lparam: windows::Win32::Foundation::LPARAM,
+    ) -> windows::core::BOOL {
+        let target_pid = lparam.0 as u32;
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == target_pid && IsWindowVisible(hwnd).as_bool() {
+                // Stop enumerating; the found HWND is smuggled back via the
+                // thread-static slot below.
+                FOUND_HWND.with(|slot| *slot.borrow_mut() = Some(hwnd));
+                return windows::core::BOOL(0);
+            }
+        }
+        windows::core::BOOL(1)
+    }
+
+    FOUND_HWND.with(|slot| *slot.borrow_mut() = None);
+    let _ = unsafe {
+        EnumWindows(
+            Some(enum_proc),
+            windows::Win32::Foundation::LPARAM(pid as isize),
+        )
+    };
+    let hwnd = FOUND_HWND.with(|slot| *slot.borrow());
+    match hwnd {
+        Some(hwnd) => unsafe { SetForegroundWindow(hwnd).as_bool() },
+        None => false,
     }
 }
 
@@ -56,6 +128,7 @@ pub async fn paste_history_text(app: tauri::AppHandle, text: String) -> Result<(
 
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
         let activated = unsafe {
             let target: *mut AnyObject =
                 objc2::msg_send![objc2::class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
@@ -66,6 +139,10 @@ pub async fn paste_history_text(app: tauri::AppHandle, text: String) -> Result<(
                 activated.as_bool()
             }
         };
+        #[cfg(target_os = "windows")]
+        let activated = activate_pid(pid);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let activated = false;
         let _ = sender.send(activated);
     })
     .map_err(|error| error.to_string())?;
@@ -87,6 +164,7 @@ pub async fn paste_history_text(app: tauri::AppHandle, text: String) -> Result<(
 /// race), this creates key events with the Command flag baked into each event.
 /// macOS always sees the V keystroke as "Cmd+V", eliminating the intermittent
 /// bug where a bare "v" character is typed instead of paste.
+#[cfg(target_os = "macos")]
 fn simulate_macos_command_shortcut(keycode: u16) -> Result<(), String> {
     use std::ffi::c_void;
 
@@ -151,20 +229,99 @@ fn simulate_macos_command_shortcut(keycode: u16) -> Result<(), String> {
 /// race), this creates key events with the Command flag baked into each event.
 /// macOS always sees the V keystroke as "Cmd+V", eliminating the intermittent
 /// bug where a bare "v" character is typed instead of paste.
+#[cfg(target_os = "windows")]
+fn simulate_windows_ctrl_shortcut(vk: u16) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    };
+
+    fn key_input(vk: u16, key_up: bool) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: 0,
+                    dwFlags: if key_up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        Default::default()
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    // VK_CONTROL=0x11; the letter uses its plain virtual-key code.
+    let inputs = [
+        key_input(0x11, false),
+        key_input(vk, false),
+        key_input(vk, true),
+        key_input(0x11, true),
+    ];
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent == inputs.len() as u32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "SendInput rejected the shortcut (sent {sent} of {} events)",
+            inputs.len()
+        ))
+    }
+}
+
 fn simulate_cmd_v() -> Result<(), String> {
-    simulate_macos_command_shortcut(0x09)
+    #[cfg(target_os = "macos")]
+    {
+        simulate_macos_command_shortcut(0x09)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        simulate_windows_ctrl_shortcut(0x56) // VK_V
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err("Paste is not supported on this platform".to_string())
+    }
 }
 
 fn simulate_cmd_c() -> Result<(), String> {
-    simulate_macos_command_shortcut(0x08)
+    #[cfg(target_os = "macos")]
+    {
+        simulate_macos_command_shortcut(0x08)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        simulate_windows_ctrl_shortcut(0x43) // VK_C
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err("Copy is not supported on this platform".to_string())
+    }
 }
 
 fn paste_shortcut_label() -> &'static str {
-    "Cmd+V via CGEvent"
+    #[cfg(target_os = "windows")]
+    {
+        "Ctrl+V via SendInput"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "Cmd+V via CGEvent"
+    }
 }
 
 fn copy_shortcut_label() -> &'static str {
-    "Cmd+C via CGEvent"
+    #[cfg(target_os = "windows")]
+    {
+        "Ctrl+C via SendInput"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "Cmd+C via CGEvent"
+    }
 }
 
 fn clipboard_sentinel() -> String {

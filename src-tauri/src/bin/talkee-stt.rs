@@ -1,5 +1,9 @@
-#[cfg(not(target_os = "macos"))]
-compile_error!("talkee supports macOS only");
+// Sidecars are spawned by the GUI app; a Windows GUI subsystem binary never
+// flashes a console window while stdio pipes keep working normally.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+compile_error!("talkee supports macOS and Windows only");
 
 use hound::WavReader;
 use serde::{Deserialize, Serialize};
@@ -331,13 +335,21 @@ fn parse_args() -> RuntimeConfig {
 }
 
 fn default_data_dir() -> PathBuf {
-    env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| env::temp_dir())
-        .join("Library")
-        .join("Application Support")
-        .join("com.talkee.app")
-        .join("local-stt")
+    if cfg!(windows) {
+        env::var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| env::temp_dir())
+            .join("com.talkee.app")
+            .join("local-stt")
+    } else {
+        env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| env::temp_dir())
+            .join("Library")
+            .join("Application Support")
+            .join("com.talkee.app")
+            .join("local-stt")
+    }
 }
 
 fn handle_connection(mut stream: TcpStream, config: &RuntimeConfig) {

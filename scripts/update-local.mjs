@@ -11,7 +11,10 @@ const executables = ["talkee", "talkee-stt", "talkee-diarize", "talkee-llm", "ta
 
 /** Only the installed bundle: never touch dev builds, shells or unrelated apps. */
 export function installedAppPids(output, appPath = destination) {
-  const paths = executables.map((name) => join(appPath, "Contents", "MacOS", name));
+  // `ps` prints POSIX paths even though `join` uses the host separator in tests.
+  const paths = executables.map((name) =>
+    join(appPath, "Contents", "MacOS", name).split("\\").join("/"),
+  );
   return output.split("\n").flatMap((line) => {
     const match = line.trim().match(/^(\d+)\s+(.+)$/);
     if (!match || !paths.some((path) => match[2] === path || match[2].startsWith(`${path} `)))

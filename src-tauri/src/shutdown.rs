@@ -25,13 +25,8 @@ pub fn quit(app: &AppHandle) {
 }
 
 fn terminate_sidecar_processes() {
-    use std::process::Command;
-
-    let output = match Command::new("ps")
-        .args(["-ax", "-o", "pid=,command="])
-        .output()
-    {
-        Ok(output) => output,
+    let processes = match crate::processes::list_processes() {
+        Ok(processes) => processes,
         Err(err) => {
             logger::log_error(
                 "SHUTDOWN",
@@ -42,31 +37,18 @@ fn terminate_sidecar_processes() {
     };
     let current_pid = std::process::id();
 
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let trimmed = line.trim_start();
-        let Some((pid_text, command)) = trimmed.split_once(char::is_whitespace) else {
-            continue;
-        };
-        let Ok(pid) = pid_text.parse::<u32>() else {
-            continue;
-        };
-
+    for (pid, command) in processes {
         if pid == current_pid
             || !managed_sidecar_process_names().any(|process_name| command.contains(process_name))
         {
             continue;
         }
 
-        match Command::new("kill").arg(pid.to_string()).status() {
-            Ok(status) if status.success() => logger::log_info(
+        if crate::processes::kill_process(pid) {
+            logger::log_info(
                 "SHUTDOWN",
                 &format!("Stopped managed sidecar process: pid={pid}"),
-            ),
-            Ok(_) => {}
-            Err(err) => logger::log_error(
-                "SHUTDOWN",
-                &format!("Failed to stop managed sidecar pid={pid}: {err}"),
-            ),
+            );
         }
     }
 }

@@ -45,7 +45,7 @@ jobs:
             "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/commits/${target_sha}/check-runs?per_page=100")"
 
           missing=0
-          for check_name in "Preflight macos"; do
+          for check_name in "Preflight macos" "Preflight windows"; do
             conclusion="$(jq -r --arg name "$check_name" '[.check_runs[] | select(.name == $name)] | sort_by(.completed_at // "") | last | .conclusion // ""' <<< "$checks_json")"
 
             if [[ "$conclusion" != "success" ]]; then
@@ -57,7 +57,7 @@ jobs:
           done
 
           if [[ "$missing" != "0" ]]; then
-            echo "Run the Release Preflight workflow on the release branch and do not push a release tag until the macOS check passes."
+            echo "Run the Release Preflight workflow on the release branch and do not push a release tag until both the macOS and Windows checks pass."
             exit 1
           fi
 
@@ -134,9 +134,78 @@ jobs:
             Talkee-*-macos.zip
           if-no-files-found: error
 
+  build-windows:
+    name: Build windows
+    needs: verify-preflight
+    runs-on: windows-2022
+
+    env:
+      TALKEE_STT_RELEASE: "1"
+      TALKEE_SKIP_BEFORE_BUILD: "1"
+      TALKEE_TARGET_CPU: "native"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.98.1
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      # llama-cpp-sys (bindgen + CMake) needs libclang and CMake on Windows.
+      - name: Install LLVM and CMake
+        run: |
+          winget install --id LLVM.LLVM -e --accept-package-agreements --accept-source-agreements --silent
+          winget install --id Kitware.CMake -e --accept-package-agreements --accept-source-agreements --silent
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Cache Rust build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run release checks
+        run: bun run check:release
+
+      - name: Build bundles
+        run: bun run build:release:windows
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: talkee-windows-release
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
   publish:
     name: Publish release
-    needs: build
+    needs: [build, build-windows]
     runs-on: ubuntu-22.04
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
@@ -176,8 +245,9 @@ jobs:
 
           copy_first "*.dmg" "Talkee-macos.dmg"
           copy_first "*.zip" "Talkee-macos.zip"
+          copy_first "*-setup.exe" "Talkee-windows-setup.exe"
           cd "$STABLE_DIR"
-          sha256sum Talkee-macos.dmg Talkee-macos.zip > SHA256SUMS
+          sha256sum Talkee-macos.dmg Talkee-macos.zip Talkee-windows-setup.exe > SHA256SUMS
 
       - name: Publish GitHub release assets
         uses: softprops/action-gh-release@v2
@@ -194,6 +264,14 @@ jobs:
             - **Talkee-macos.zip** — app archive.
             - **SHA256SUMS** — verify with `shasum -a 256 -c SHA256SUMS`.
 
+            **Windows 10/11 · x64**
+
+            - **Talkee-windows-setup.exe** — NSIS installer (current user). The build is unsigned, so SmartScreen may warn on first launch: choose "More info" → "Run anyway".
+
+            **Windows 10/11 · x64**
+
+            - **Talkee-windows-setup.exe** — установщик NSIS (текущий пользователь). Сборка без подписи: SmartScreen может предупредить при первом запуске — нажмите «Подробнее» → «Выполнить в любом случае».
+
             Voice input in your MacBook notch, text cleanup, audio/video transcription, call recording, and translation. Use your own API endpoints or managed local models. No Talkee account or subscription.
 
             ### Первый запуск / First launch
@@ -208,6 +286,7 @@ jobs:
           files: |
             release-artifacts/**/*.dmg
             release-artifacts/**/*.zip
+            release-artifacts/**/*.exe
             release-artifacts/**/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

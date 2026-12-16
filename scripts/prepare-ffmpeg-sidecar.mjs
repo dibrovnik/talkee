@@ -12,6 +12,8 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { exeSuffixForTriple } from "./target-triple.mjs";
+
 const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const binariesDir = join(rootDir, "src-tauri", "binaries");
 const buildDir = join(rootDir, "src-tauri", "target", "ffmpeg-build");
@@ -180,7 +182,43 @@ function copyFileIfChanged(source, destination) {
 }
 
 const targetTriple = readTargetTriple();
-const destinationBinary = join(binariesDir, `talkee-ffmpeg-${targetTriple}`);
+const destinationBinary = join(
+  binariesDir,
+  `talkee-ffmpeg-${targetTriple}${exeSuffixForTriple(targetTriple)}`,
+);
+
+/**
+ * Windows ffmpeg: the trimmed from-source build below needs a Unix toolchain,
+ * so Windows stages BtbN's LGPL static build instead (same encoder surface:
+ * pcm_s16le + libmp3lame; verified by scripts/smoke-ffmpeg.mjs). The
+ * `latest` tag is rolling, so no checksum is pinned — set
+ * TALKEE_FFMPEG_BINARY to a locally built/pinned ffmpeg.exe to override.
+ */
+const WINDOWS_FFMPEG = {
+  url: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip",
+  zipName: "ffmpeg-master-latest-win64-lgpl.zip",
+  folder: "ffmpeg-master-latest-win64-lgpl",
+};
+
+function prepareWindowsFfmpeg() {
+  const zipPath = join(buildDir, WINDOWS_FFMPEG.zipName);
+  const extractDir = join(buildDir, "ffmpeg-windows-lgpl");
+  const binary = join(extractDir, WINDOWS_FFMPEG.folder, "bin", "ffmpeg.exe");
+  if (existsSync(binary)) {
+    return binary;
+  }
+  if (!existsSync(zipPath)) {
+    run("curl", ["-fSL", "--retry", "3", "--retry-delay", "2", "-o", zipPath, WINDOWS_FFMPEG.url]);
+  }
+  rmSync(extractDir, { recursive: true, force: true });
+  mkdirSync(extractDir, { recursive: true });
+  // System32 tar.exe (bsdtar) unpacks the zip on Windows.
+  run("tar", ["-xf", zipPath, "-C", extractDir]);
+  if (!existsSync(binary)) {
+    throw new Error(`ffmpeg.exe not found in BtbN archive at ${binary}`);
+  }
+  return binary;
+}
 
 mkdirSync(binariesDir, { recursive: true });
 mkdirSync(buildDir, { recursive: true });
@@ -189,6 +227,8 @@ let sourceBinary;
 
 if (process.env.TALKEE_FFMPEG_BINARY?.trim()) {
   sourceBinary = process.env.TALKEE_FFMPEG_BINARY.trim();
+} else if (targetTriple.includes("windows")) {
+  sourceBinary = prepareWindowsFfmpeg();
 } else {
   download(FFMPEG.url, join(buildDir, `ffmpeg-${FFMPEG.version}.tar.xz`), FFMPEG.sha256);
   download(LAME.url, join(buildDir, `lame-${LAME.version}.tar.gz`), LAME.sha256);
@@ -214,6 +254,8 @@ if (!statSync(sourceBinary).isFile()) {
 }
 
 copyFileIfChanged(sourceBinary, destinationBinary);
-chmodSync(destinationBinary, 0o755);
+if (process.platform !== "win32") {
+  chmodSync(destinationBinary, 0o755);
+}
 
 console.log(`Prepared ffmpeg sidecar: ${destinationBinary}`);

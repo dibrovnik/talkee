@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { load } from "@tauri-apps/plugin-store";
 import { logInfo } from "./logger";
 import { DEFAULT_LOCAL_STT_ENDPOINT, DEFAULT_LOCAL_STT_MODEL } from "./modelMode";
+import { currentPlatform, type TalkeePlatform } from "./platform";
 import { createSerialTaskQueue } from "./serialTaskQueue";
 import { recordTranscriptionStats, type StatsReceipt } from "./stats";
 import { normalizeTypingWpm } from "./typingSpeed";
@@ -388,7 +389,9 @@ const MAIN_KEY_ALIASES: Record<string, string> = {
 };
 const FUNCTION_KEY_PATTERN = /^F(?:[1-9]|1[0-2])$/;
 const DEFAULT_MAC_HOTKEY = "Command+Shift+Space";
-const DEFAULT_CLEANUP_RECORDING_HOTKEY = "Alt+Command+Space";
+const DEFAULT_WINDOWS_HOTKEY = "Control+Alt+Space";
+const DEFAULT_MAC_CLEANUP_RECORDING_HOTKEY = "Alt+Command+Space";
+const DEFAULT_WINDOWS_CLEANUP_RECORDING_HOTKEY = "Control+Shift+Space";
 
 export type RecordingHotkeyMode = "hold" | "toggle";
 
@@ -428,11 +431,21 @@ const BUNDLED_LOCAL_LLM_MODEL_IDS = new Set([
   "qwen2.5-7b-instruct-q4",
 ]);
 
-export function getDefaultHotkey(): string {
-  return DEFAULT_MAC_HOTKEY;
+export function getDefaultHotkey(platform: TalkeePlatform = currentPlatform()): string {
+  return platform === "windows" ? DEFAULT_WINDOWS_HOTKEY : DEFAULT_MAC_HOTKEY;
 }
 
 export const DEFAULT_HOTKEY = getDefaultHotkey();
+
+export function getDefaultCleanupRecordingHotkey(
+  platform: TalkeePlatform = currentPlatform(),
+): string {
+  return platform === "windows"
+    ? DEFAULT_WINDOWS_CLEANUP_RECORDING_HOTKEY
+    : DEFAULT_MAC_CLEANUP_RECORDING_HOTKEY;
+}
+
+export const DEFAULT_CLEANUP_RECORDING_HOTKEY = getDefaultCleanupRecordingHotkey();
 
 export function getDefaultSelectionTranslationHotkey(): string {
   return DEFAULT_MAC_SELECTION_TRANSLATION_HOTKEY;
@@ -440,22 +453,26 @@ export function getDefaultSelectionTranslationHotkey(): string {
 
 export const DEFAULT_SELECTION_TRANSLATION_HOTKEY = getDefaultSelectionTranslationHotkey();
 
-export function formatHotkeyLabel(hotkey: string): string {
+export function formatHotkeyLabel(
+  hotkey: string,
+  platform: TalkeePlatform = currentPlatform(),
+): string {
   const parts = hotkey.split("+").map((part) => part.trim());
+  const windows = platform === "windows";
 
   const formatted = parts.map((part) => {
     const lower = part.toLowerCase();
 
     if (lower === "ctrl" || lower === "control") {
-      return "Control";
+      return windows ? "Ctrl" : "Control";
     }
 
     if (lower === "alt" || lower === "option") {
-      return "Option";
+      return windows ? "Alt" : "Option";
     }
 
     if (lower === "cmd" || lower === "command" || lower === "meta") {
-      return "Command";
+      return windows ? "Win" : "Command";
     }
 
     return part;
@@ -542,7 +559,10 @@ export function isUnsafeMacGlobalHotkey(
   return isReservedMacSystemHotkey(hotkey, macPlatform) || isCommandShiftLetterHotkey(parts);
 }
 
-export function validateHotkey(hotkey: string): {
+export function validateHotkey(
+  hotkey: string,
+  platform: TalkeePlatform = currentPlatform(),
+): {
   valid: boolean;
   error?: string;
 } {
@@ -588,46 +608,64 @@ export function validateHotkey(hotkey: string): {
   }
 
   const normalizedHotkey = normalizedHotkeyFromParts(normalizedParts);
-  if (normalizedHotkey && RESERVED_MAC_SYSTEM_HOTKEYS.has(normalizedHotkey)) {
-    return {
-      valid: false,
-      error:
-        "Command + Z и Command + Shift + Z заняты системным Undo/Redo. Выберите другое сочетание.",
-    };
-  }
+  if (platform === "windows") {
+    // The Win/Command key opens the Start menu and most Win+key chords are
+    // owned by the shell, so a global dictation hotkey must not use it.
+    if (modifiers.includes("Command")) {
+      return {
+        valid: false,
+        error:
+          "Клавиша Win не подходит для глобальной горячей клавиши в Windows: её перехватывает оболочка. Используйте Ctrl, Alt или Shift.",
+      };
+    }
+  } else {
+    if (normalizedHotkey && RESERVED_MAC_SYSTEM_HOTKEYS.has(normalizedHotkey)) {
+      return {
+        valid: false,
+        error:
+          "Command + Z и Command + Shift + Z заняты системным Undo/Redo. Выберите другое сочетание.",
+      };
+    }
 
-  if (isCommandShiftLetterHotkey(normalizedParts)) {
-    return {
-      valid: false,
-      error:
-        "На macOS сочетания Command + Shift + буква пересекаются с системными командами в разных раскладках. Используйте Space, F-клавишу или Option вместо Shift.",
-    };
-  }
+    if (isCommandShiftLetterHotkey(normalizedParts)) {
+      return {
+        valid: false,
+        error:
+          "На macOS сочетания Command + Shift + буква пересекаются с системными командами в разных раскладках. Используйте Space, F-клавишу или Option вместо Shift.",
+      };
+    }
 
-  if (modifiers.includes("Control") && modifiers.includes("Alt")) {
-    return {
-      valid: false,
-      error:
-        "На macOS сочетания Control + Option часто перехватываются VoiceOver. Выберите другое сочетание.",
-    };
+    if (modifiers.includes("Control") && modifiers.includes("Alt")) {
+      return {
+        valid: false,
+        error:
+          "На macOS сочетания Control + Option часто перехватываются VoiceOver. Выберите другое сочетание.",
+      };
+    }
   }
 
   if (modifiers.length === 0) {
     return {
       valid: false,
-      error: "Добавьте хотя бы один модификатор: Cmd, Ctrl, Alt или Shift",
+      error:
+        platform === "windows"
+          ? "Добавьте хотя бы один модификатор: Ctrl, Alt или Shift"
+          : "Добавьте хотя бы один модификатор: Cmd, Ctrl, Alt или Shift",
     };
   }
 
   return { valid: true };
 }
 
-export function normalizeHotkey(hotkey: string): {
+export function normalizeHotkey(
+  hotkey: string,
+  platform: TalkeePlatform = currentPlatform(),
+): {
   valid: boolean;
   normalized?: string;
   error?: string;
 } {
-  const validation = validateHotkey(hotkey);
+  const validation = validateHotkey(hotkey, platform);
   if (!validation.valid) {
     return validation;
   }
@@ -773,6 +811,7 @@ function needsCloudModeSettingsMigration(saved: unknown): boolean {
 export function needsHotkeySettingsMigration(
   saved: unknown,
   settings: Partial<AppSettings>,
+  platform: TalkeePlatform = currentPlatform(),
 ): boolean {
   if (!saved || typeof saved !== "object") {
     return false;
@@ -780,9 +819,11 @@ export function needsHotkeySettingsMigration(
 
   const raw = saved as Record<string, unknown>;
   const currentVoiceHotkey =
-    typeof settings.hotkey === "string" ? normalizeHotkey(settings.hotkey).normalized : undefined;
+    typeof settings.hotkey === "string"
+      ? normalizeHotkey(settings.hotkey, platform).normalized
+      : undefined;
   if (typeof raw.hotkey === "string") {
-    const savedVoiceHotkey = normalizeHotkey(raw.hotkey).normalized;
+    const savedVoiceHotkey = normalizeHotkey(raw.hotkey, platform).normalized;
     if (!savedVoiceHotkey || savedVoiceHotkey !== currentVoiceHotkey) {
       return true;
     }
@@ -812,10 +853,10 @@ export function needsHotkeySettingsMigration(
     return false;
   }
 
-  const savedSelectionHotkey = normalizeHotkey(rawTranslation.selectionHotkey).normalized;
+  const savedSelectionHotkey = normalizeHotkey(rawTranslation.selectionHotkey, platform).normalized;
   const currentSelectionHotkey =
     typeof settings.translation?.selectionHotkey === "string"
-      ? normalizeHotkey(settings.translation.selectionHotkey).normalized
+      ? normalizeHotkey(settings.translation.selectionHotkey, platform).normalized
       : undefined;
 
   return !savedSelectionHotkey || savedSelectionHotkey !== currentSelectionHotkey;
@@ -1160,7 +1201,10 @@ function parseTranslationSettings(
   );
 }
 
-export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
+export function normalizeSavedSettings(
+  saved: unknown,
+  platform: TalkeePlatform = currentPlatform(),
+): Partial<AppSettings> {
   if (!saved || typeof saved !== "object") {
     return {};
   }
@@ -1282,8 +1326,21 @@ export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
     : legacyStreamingValues.includes(true)
       ? true
       : undefined;
+  const defaultHotkey = getDefaultHotkey(platform);
+  const defaultCleanupRecordingHotkey = getDefaultCleanupRecordingHotkey(platform);
+  // One-time migration: a stored macOS default is meaningless on Windows
+  // (Command maps to the Win key), so treat it as absent and let the Windows
+  // defaults apply instead of disabling or binding Win+Shift+Space.
+  const rawSavedHotkey =
+    platform === "windows" && raw.hotkey === DEFAULT_MAC_HOTKEY ? undefined : raw.hotkey;
+  const rawSavedCleanupRecordingState =
+    platform === "windows" && raw.cleanupRecordingHotkey === DEFAULT_MAC_CLEANUP_RECORDING_HOTKEY
+      ? undefined
+      : raw.cleanupRecordingHotkey;
   const normalizedHotkey =
-    typeof raw.hotkey === "string" ? normalizeHotkey(raw.hotkey).normalized : undefined;
+    typeof rawSavedHotkey === "string"
+      ? normalizeHotkey(rawSavedHotkey, platform).normalized
+      : undefined;
   const hotkey = normalizedHotkey;
 
   const normalized: Partial<AppSettings> = {
@@ -1325,23 +1382,29 @@ export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
             typeof raw.cleanupToggleHotkey === "string"
               ? raw.cleanupToggleHotkey
               : "Control+Shift+C",
+            platform,
           ).normalized ?? ""),
     cleanupRecordingHotkey:
-      raw.cleanupRecordingHotkey === ""
+      rawSavedCleanupRecordingState === ""
         ? ""
         : (normalizeHotkey(
-            typeof raw.cleanupRecordingHotkey === "string"
-              ? raw.cleanupRecordingHotkey
-              : DEFAULT_CLEANUP_RECORDING_HOTKEY,
+            typeof rawSavedCleanupRecordingState === "string"
+              ? rawSavedCleanupRecordingState
+              : defaultCleanupRecordingHotkey,
+            platform,
           ).normalized ?? ""),
     vocabularyCorrectionHotkey:
       typeof raw.vocabularyCorrectionHotkey === "string" && raw.vocabularyCorrectionHotkey
-        ? (normalizeHotkey(raw.vocabularyCorrectionHotkey).normalized ?? "")
+        ? (normalizeHotkey(raw.vocabularyCorrectionHotkey, platform).normalized ?? "")
         : undefined,
     recordingHotkeyMode: parseRecordingHotkeyMode(raw.recordingHotkeyMode),
     widgetScale: raw.widgetScale === undefined ? undefined : normalizeWidgetScale(raw.widgetScale),
-    widgetPresentation: parseWidgetPresentation(raw.widgetPresentation) ?? "pill",
-    islandFallback: parseIslandFallback(raw.islandFallback) ?? "island",
+    // The notch island exists only on macOS hardware; every other platform
+    // (notably Windows) always presents the pill.
+    widgetPresentation:
+      platform === "windows" ? "pill" : (parseWidgetPresentation(raw.widgetPresentation) ?? "pill"),
+    islandFallback:
+      platform === "windows" ? "pill" : (parseIslandFallback(raw.islandFallback) ?? "island"),
     textDisplay: parseTextDisplay(raw.textDisplay) ?? "window",
     theme: parseTheme(raw.theme),
     language: typeof raw.language === "string" ? raw.language : undefined,
@@ -1384,8 +1447,9 @@ export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
 
   const normalizedTranslationHotkey = normalizeHotkey(
     normalized.translation?.selectionHotkey || "",
+    platform,
   ).normalized;
-  const normalizedVoiceHotkey = normalizeHotkey(normalized.hotkey || "").normalized;
+  const normalizedVoiceHotkey = normalizeHotkey(normalized.hotkey || "", platform).normalized;
   if (
     normalized.translation &&
     normalizedTranslationHotkey &&
@@ -1400,7 +1464,7 @@ export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
 
   if (
     normalized.cleanupToggleHotkey &&
-    [normalized.hotkey || DEFAULT_HOTKEY, normalized.translation?.selectionHotkey].includes(
+    [normalized.hotkey || defaultHotkey, normalized.translation?.selectionHotkey].includes(
       normalized.cleanupToggleHotkey,
     )
   ) {
@@ -1410,7 +1474,7 @@ export function normalizeSavedSettings(saved: unknown): Partial<AppSettings> {
   if (
     normalized.cleanupRecordingHotkey &&
     [
-      normalized.hotkey || DEFAULT_HOTKEY,
+      normalized.hotkey || defaultHotkey,
       normalized.translation?.selectionHotkey,
       normalized.cleanupToggleHotkey,
     ].includes(normalized.cleanupRecordingHotkey)
@@ -1746,14 +1810,15 @@ export function validateCleanupHotkey(
     AppSettings,
     "hotkey" | "translation" | "cleanupToggleHotkey" | "cleanupRecordingHotkey"
   >,
+  platform: TalkeePlatform = currentPlatform(),
 ): string {
   if (!settings.cleanupToggleHotkey) return "";
-  const result = normalizeHotkey(settings.cleanupToggleHotkey);
+  const result = normalizeHotkey(settings.cleanupToggleHotkey, platform);
   if (!result.valid || !result.normalized)
     throw new Error(result.error || "Неверная горячая клавиша");
   if (
     [settings.hotkey, settings.translation.selectionHotkey, settings.cleanupRecordingHotkey].some(
-      (key) => key && normalizeHotkey(key).normalized === result.normalized,
+      (key) => key && normalizeHotkey(key, platform).normalized === result.normalized,
     )
   ) {
     throw new Error("Горячая клавиша очистки конфликтует с диктовкой или переводом");
@@ -1766,15 +1831,16 @@ export function validateCleanupRecordingHotkey(
     AppSettings,
     "hotkey" | "translation" | "cleanupToggleHotkey" | "cleanupRecordingHotkey"
   >,
+  platform: TalkeePlatform = currentPlatform(),
 ): string {
   if (!settings.cleanupRecordingHotkey) return "";
-  const result = normalizeHotkey(settings.cleanupRecordingHotkey);
+  const result = normalizeHotkey(settings.cleanupRecordingHotkey, platform);
   if (!result.valid || !result.normalized) {
     throw new Error(result.error || "Неверная горячая клавиша");
   }
   if (
     [settings.hotkey, settings.translation.selectionHotkey, settings.cleanupToggleHotkey].some(
-      (key) => key && normalizeHotkey(key).normalized === result.normalized,
+      (key) => key && normalizeHotkey(key, platform).normalized === result.normalized,
     )
   ) {
     throw new Error("Горячая клавиша ввода с очисткой конфликтует с другой клавишей");

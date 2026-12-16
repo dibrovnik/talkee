@@ -26,8 +26,9 @@ This file defines the mandatory release workflow for Talkee. Follow it for every
      `chore: release vX.Y.Z` and tags `vX.Y.Z`.
 5. Verify the changelog matches the new version:
    - `bun run check:changelog`
-6. Build the signed macOS release artifact:
-   - `bun run build:release:macos`
+6. Build the release artifacts:
+   - macOS: `bun run build:release:macos`
+   - Windows: `bun run build:release:windows` (NSIS installer, unsigned)
 
 ## GitHub Actions release source of truth
 
@@ -35,16 +36,17 @@ This file defines the mandatory release workflow for Talkee. Follow it for every
 - Tag push is the canonical release trigger; release preflight is the canonical build
   validation before tag push.
 - Run release preflight on `release/vX.Y.Z` and do not push the `vX.Y.Z` tag until
-  `Preflight macos` is green on the exact commit that will be tagged.
-- Build the macOS release in the workflow. Do not claim unsupported platforms in release notes.
+  `Preflight macos` and `Preflight windows` are green on the exact commit that will be tagged.
+- Build both macOS and Windows releases in the workflow.
 
 ## Review checklist
 
 - Working tree is clean and the version commit diff is intentional.
 - `bun run version:check` and `bun run check:changelog` pass.
-- Local production build passes via `bun run build:release:macos`.
+- Local production build passes via `bun run build:release:macos` and
+  `bun run build:release:windows`.
 - Version numbers and the release tag match.
-- GitHub Release includes the macOS DMG and the signed macOS app archive.
+- GitHub Release includes the macOS DMG/app archive and the Windows NSIS installer.
 
 ## Output expectations
 
@@ -60,9 +62,9 @@ For each release, produce:
 ## Public distribution
 
 - Canonical repository: https://github.com/dibrovnik/talkee.
-- GitHub Actions uses the Apple Silicon `macos-15` runner with Rust 1.98.1 and `bun run build:release:macos`; this prepares real sidecars after the gate creates placeholders.
+- GitHub Actions uses `macos-15` (Apple Silicon) with Rust 1.98.1 and `bun run build:release:macos`, plus `windows-2022` with Rust 1.98.1 (MSVC, LLVM, CMake) and `bun run build:release:windows`; both prepare real sidecars after the gate creates placeholders.
 - Manual Release dispatch checks out the requested tag in every job.
-- Stable downloads: `Talkee-macos.dmg`, `Talkee-macos.zip`, and `SHA256SUMS`.
+- Stable downloads: `Talkee-macos.dmg`, `Talkee-macos.zip`, `Talkee-windows-setup.exe` (unsigned NSIS), and `SHA256SUMS`.
 - CI uses ad-hoc signing (`TALKEE_DEV_SIGNING_IDENTITY=-`), without Apple notarization. Never describe it as Apple-verified signing. Local builds can use the configured stable identity.
 
 - The LLM sidecar strips Rust `target-cpu` flags when building llama.cpp: upstream maps them to Clang `-march`, which does not accept Apple CPU names. It uses the portable ARM baseline and retains unrelated Rust flags.

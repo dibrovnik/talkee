@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command as StdCommand;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -1012,32 +1011,16 @@ fn command_has_port_argument(command: &str, port: u16) -> bool {
 }
 
 fn stop_stale_managed_runtime(kind: LocalRuntimeKind, port: u16) -> Result<(), String> {
-    let output = StdCommand::new("ps")
-        .args(["-ax", "-o", "pid=,command="])
-        .output()
+    let processes = crate::processes::list_processes()
         .map_err(|err| format!("Не удалось проверить старый локальный runtime: {}", err))?;
-    let text = String::from_utf8_lossy(&output.stdout);
     let mut killed = 0usize;
 
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        let Some((pid_text, command)) = trimmed.split_once(char::is_whitespace) else {
-            continue;
-        };
-
-        if !command.contains(kind.runtime_name()) || !command_has_port_argument(command, port) {
+    for (pid, command) in processes {
+        if !command.contains(kind.runtime_name()) || !command_has_port_argument(&command, port) {
             continue;
         }
 
-        let Some(pid) = pid_text.parse::<u32>().ok() else {
-            continue;
-        };
-
-        let status = StdCommand::new("kill")
-            .arg(pid.to_string())
-            .status()
-            .map_err(|err| format!("Не удалось остановить старый локальный runtime: {}", err))?;
-        if status.success() {
+        if crate::processes::kill_process(pid) {
             killed += 1;
         }
     }

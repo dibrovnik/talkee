@@ -38,7 +38,7 @@ describe("findLargeFiles", () => {
   test("flags files above the threshold", () => {
     const sizes = { "big.bin": 6 * 1024 * 1024, "small.bin": 1024 };
     const stat = (path) => {
-      const name = path.split("/").pop();
+      const name = path.split(/[\\/]/).pop();
       if (!(name in sizes)) throw new Error("missing");
       return { size: sizes[name] };
     };

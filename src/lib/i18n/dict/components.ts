@@ -19,6 +19,10 @@ export const components = {
     ru: "Если микрофон был отклонен, откройте Системные настройки -> Конфиденциальность -> Микрофон и включите Talkee.",
     en: "If the microphone was denied, open System Settings -> Privacy -> Microphone and enable Talkee.",
   },
+  "permission.micHelp.windows": {
+    ru: "Если микрофон был отклонен, откройте Параметры Windows -> Конфиденциальность и безопасность -> Микрофон и разрешите доступ приложениям.",
+    en: "If the microphone was denied, open Windows Settings -> Privacy & security -> Microphone and allow apps to access it.",
+  },
 
   // Paste / accessibility permission row
   "permission.paste.titleAccessibility": {

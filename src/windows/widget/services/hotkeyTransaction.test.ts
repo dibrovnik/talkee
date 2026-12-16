@@ -180,13 +180,13 @@ describe("applyHotkeyTransaction", () => {
   test("rolls back a candidate when requestId becomes stale", async () => {
     const fixture = setup({ staleAtStage: "register" });
     const result = await applyHotkeyTransaction(
-      request("dictation", "Command+K", "old-request"),
+      request("dictation", "Control+K", "old-request"),
       fixture.dependencies,
     );
 
     expect(result.success).toBe(false);
     expect(result.message).toBe("stale");
-    expect(fixture.unregistered).toEqual(["Command+K"]);
+    expect(fixture.unregistered).toEqual(["Control+K"]);
     expect(fixture.getStored().hotkey).toBe("Alt+Space");
   });
 

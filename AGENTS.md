@@ -1,10 +1,10 @@
 # Talkee — Agent Guide
 
-Talkee is a macOS (Apple Silicon) voice-to-text app: a small floating widget that records
-on a global hotkey, transcribes, optionally cleans the text with an LLM, and pastes the
-result into the active app. Desktop stack is Tauri v2 (Rust) + React/TypeScript. Processing
-is either your own API key or managed local models; there is no cloud account, no telemetry,
-and no subscription.
+Talkee is a macOS (Apple Silicon) and Windows (x64) voice-to-text app: a small floating
+widget that records on a global hotkey, transcribes, optionally cleans the text with an LLM,
+and pastes the result into the active app. Desktop stack is Tauri v2 (Rust) +
+React/TypeScript. Processing is either your own API key or managed local models; there is
+no cloud account, no telemetry, and no subscription.
 
 Full module map: `docs/architecture/overview.md`.
 
@@ -45,6 +45,9 @@ bun run tauri build
 # Signed local macOS release artifact
 bun run build:release:macos
 
+# Windows x64 release bundle (NSIS installer, x86_64-pc-windows-msvc)
+bun run build:release:windows
+
 # TypeScript check
 bunx tsc --noEmit
 
@@ -70,9 +73,15 @@ bun run version:patch     # bumps, commits and tags
 bun run check:changelog
 
 # Logs
-bun run logs          # tail -f ~/.talkee/talkee.log
+bun run logs          # follow talkee.log (cross-platform script)
 bun run logs:clear
 ```
+
+Windows builds need Rust MSVC, Visual Studio C++ Build Tools, CMake and LLVM/libclang
+(`LIBCLANG_PATH`); `.cargo/config.toml` forces the static MSVC CRT required by `ct2rs`
+and llama.cpp. Platform differences: the notch island and native menu bar are macOS-only
+(Windows always uses the pill and the tray menu); paste uses `SendInput` Ctrl+V; system
+audio capture uses WASAPI loopback; hotkeys use Ctrl/Alt/Shift (the Win key is rejected).
 
 Versioning and release steps are in `rules/release.rule.md`.
 

@@ -399,7 +399,9 @@ describe("personal vocabulary in the dictation pipeline", () => {
     for await (const file of glob.scan(root)) {
       if (file.includes(".test.")) continue;
       const source = await Bun.file(join(root, file)).text();
-      if (/applyVocabularyStage|processDictationText/.test(source)) users.push(file);
+      if (/applyVocabularyStage|processDictationText/.test(source)) {
+        users.push(file.split("\\").join("/"));
+      }
     }
     expect(users.sort()).toEqual([
       "windows/widget/services/dictationVocabulary.ts",

@@ -12,7 +12,14 @@ pub struct AppRuntimeInfo {
 }
 
 fn platform_name() -> &'static str {
-    "macos"
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "macos"
+    }
 }
 
 fn build_runtime_info() -> Result<AppRuntimeInfo, String> {

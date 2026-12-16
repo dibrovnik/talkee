@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { isWindows } from "../../../lib/platform";
 import { getSettings } from "../../../lib/store";
 
 export interface IslandAnchor {
@@ -29,6 +30,12 @@ export function isIslandPresentationActive(): boolean {
 }
 
 export async function applyStoredWidgetPresentation(): Promise<WidgetPresentationApplied> {
+  // The notch island is macOS-only; Windows always runs the pill and never
+  // asks the backend to present an island.
+  if (isWindows()) {
+    setIslandPresentationActive(false);
+    return { mode: "pill", anchor: null };
+  }
   const settings = await getSettings();
   if (settings.widgetPresentation === "island") {
     setIslandPresentationActive(true);

@@ -1,8 +1,12 @@
+#[cfg(target_os = "macos")]
 use objc2::MainThreadMarker;
+#[cfg(target_os = "macos")]
 use objc2_app_kit::NSScreen;
+#[cfg(target_os = "macos")]
 use objc2_foundation::{ns_string, NSNumber, NSRect};
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_os = "macos")]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGDisplayIsBuiltin(display: u32) -> u32;
@@ -27,6 +31,7 @@ impl Rect {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl From<NSRect> for Rect {
     fn from(rect: NSRect) -> Self {
         Self {
@@ -144,6 +149,7 @@ pub fn island_overlay_frame(anchor: &IslandAnchor, width: f64, height: f64, gap:
 }
 
 /// The marker prevents AppKit screen queries from running off the main thread.
+#[cfg(target_os = "macos")]
 pub fn read_screens(mtm: MainThreadMarker) -> Result<Vec<ScreenInfo>, String> {
     NSScreen::screens(mtm)
         .iter()
@@ -186,33 +192,50 @@ pub async fn get_island_availability(
     app: tauri::AppHandle,
     fallback: Option<IslandFallback>,
 ) -> Result<IslandAvailability, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let result = MainThreadMarker::new()
-            .ok_or_else(|| "Screen geometry requires the main thread".to_string())
-            .and_then(read_screens)
-            .map(|screens| {
-                for screen in &screens {
-                    crate::logger::log_info(
-                        "ISLAND",
-                        &format!(
-                            "Screen {}: scale={} safe_top={} builtin={}",
-                            screen.id, screen.scale, screen.safe_top, screen.is_builtin
+    // The notch island is a macOS-only presentation; Windows always uses the pill.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, fallback);
+        return Ok(IslandAvailability {
+            has_notch_screen: false,
+            active_anchor: None,
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let result = MainThreadMarker::new()
+                .ok_or_else(|| "Screen geometry requires the main thread".to_string())
+                .and_then(read_screens)
+                .map(|screens| {
+                    for screen in &screens {
+                        crate::logger::log_info(
+                            "ISLAND",
+                            &format!(
+                                "Screen {}: scale={} safe_top={} builtin={}",
+                                screen.id, screen.scale, screen.safe_top, screen.is_builtin
+                            ),
+                        );
+                    }
+                    IslandAvailability {
+                        has_notch_screen: screens.iter().any(|screen| screen.safe_top > 0.0),
+                        active_anchor: compute_anchor(
+                            &screens,
+                            fallback.unwrap_or(IslandFallback::Island),
                         ),
-                    );
-                }
-                IslandAvailability {
-                    has_notch_screen: screens.iter().any(|screen| screen.safe_top > 0.0),
-                    active_anchor: compute_anchor(
-                        &screens,
-                        fallback.unwrap_or(IslandFallback::Island),
-                    ),
-                }
-            });
-        let _ = tx.send(result);
+                    }
+                });
+            let _ = tx.send(result);
+        })
+        .map_err(|e| e.to_string())?;
+        return rx.await.map_err(|e| e.to_string())?;
+    }
+    #[allow(unreachable_code)]
+    Ok(IslandAvailability {
+        has_notch_screen: false,
+        active_anchor: None,
     })
-    .map_err(|e| e.to_string())?;
-    rx.await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

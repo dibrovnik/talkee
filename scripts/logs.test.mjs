@@ -1,49 +1,36 @@
 import { expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const scripts = JSON.parse(
-  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-).scripts;
+const LOGS_SCRIPT = fileURLToPath(new URL("./logs.mjs", import.meta.url));
 
-test("CLI clear deletes only the four log files in isolated HOME", async () => {
-  const home = mkdtempSync(join(tmpdir(), "talkee-log-clear-"));
-  const dir = join(home, ".talkee");
-  mkdirSync(dir);
+test("CLI clear deletes only the four log files in isolated LOG_DIR", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "talkee-log-clear-"));
   try {
     for (const suffix of ["", ".1", ".2", ".3", ".neighbor"])
       writeFileSync(join(dir, `talkee.log${suffix}`), "keep");
-    const child = Bun.spawn(["sh", "-c", scripts["logs:clear"]], {
-      env: { ...process.env, HOME: home },
+    const child = Bun.spawn(["bun", LOGS_SCRIPT, "--clear"], {
+      env: { ...process.env, TALKEE_LOG_DIR: dir },
     });
     expect(await child.exited).toBe(0);
     for (const suffix of ["", ".1", ".2", ".3"])
       expect(existsSync(join(dir, `talkee.log${suffix}`))).toBe(false);
     expect(existsSync(join(dir, "talkee.log.neighbor"))).toBe(true);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test("CLI tail follows the new active file after rotation", async () => {
-  const home = mkdtempSync(join(tmpdir(), "talkee-log-follow-"));
-  const dir = join(home, ".talkee");
-  mkdirSync(dir);
+  const dir = mkdtempSync(join(tmpdir(), "talkee-log-follow-"));
   const path = join(dir, "talkee.log");
   writeFileSync(path, "before-rotation\n");
-  const child = Bun.spawn(["sh", "-c", `exec ${scripts.logs}`], {
-    env: { ...process.env, HOME: home },
+  const child = Bun.spawn(["bun", LOGS_SCRIPT], {
+    env: { ...process.env, TALKEE_LOG_DIR: dir },
     stdout: "pipe",
-    stderr: "ignore",
+    stderr: "pipe",
   });
   const reader = child.stdout.getReader();
   let output = "";
@@ -71,6 +58,6 @@ test("CLI tail follows the new active file after rotation", async () => {
     child.kill();
     await child.exited;
     await reader.cancel();
-    rmSync(home, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 }, 10000);

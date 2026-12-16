@@ -38,8 +38,9 @@ docs/demo/
 
 .nanocoder/
 
-# Local-only Cargo config (contains absolute target-dir for external drive)
-.cargo/config.toml
+# Local-only Cargo config overrides (the tracked .cargo/config.toml holds
+# shared target flags such as the Windows static CRT requirement).
+.cargo/config.local.toml
 
 # Local verification snapshots and logs
 .tmp-verify/

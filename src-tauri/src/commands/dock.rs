@@ -6,7 +6,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{ActivationPolicy, AppHandle, Emitter, Manager};
+#[cfg(target_os = "macos")]
+use tauri::ActivationPolicy;
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{logger, settings_store, tray};
 
@@ -29,18 +31,42 @@ fn settings_window_open(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(target_os = "macos")]
 fn apply_policy(app: &AppHandle, policy: ActivationPolicy) {
     if let Err(err) = app.set_activation_policy(policy) {
         logger::log_error("DOCK", &format!("Failed to set activation policy: {err}"));
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+fn apply_policy(app: &AppHandle, _policy: ()) {
+    // No Dock/activation-policy concept on Windows; the tray and taskbar
+    // buttons are always present. `showInDock` becomes a persisted no-op.
+    let _ = app;
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn apply_regular(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    apply_policy(app, ActivationPolicy::Regular);
+    #[cfg(not(target_os = "macos"))]
+    apply_policy(app, ());
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn apply_accessory(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    apply_policy(app, ActivationPolicy::Accessory);
+    #[cfg(not(target_os = "macos"))]
+    apply_policy(app, ());
+}
+
 /// The app stays `Regular` while the settings window is open.
 fn apply_current_policy(app: &AppHandle) {
     if show_in_dock(app) || settings_window_open(app) {
-        apply_policy(app, ActivationPolicy::Regular);
+        apply_regular(app);
     } else {
-        apply_policy(app, ActivationPolicy::Accessory);
+        apply_accessory(app);
     }
 }
 
@@ -58,7 +84,7 @@ pub fn init(app: &AppHandle, settings_will_open: bool) {
         show_in_dock: AtomicBool::new(show),
     });
     if !show && !settings_will_open {
-        apply_policy(app, ActivationPolicy::Accessory);
+        apply_accessory(app);
     }
     logger::log_info("DOCK", &format!("Dock icon preference: show={show}"));
 }
@@ -75,7 +101,8 @@ fn update_preference(app: &AppHandle, show: bool) {
 /// so it can come to the front, even after a previous close left the app
 /// as an accessory.
 pub fn prepare_settings_window(app: &AppHandle) {
-    apply_policy(app, ActivationPolicy::Regular);
+    apply_regular(app);
+    #[cfg(target_os = "macos")]
     if let Err(err) = app.show() {
         logger::log_error("DOCK", &format!("Failed to show application: {err}"));
     }
@@ -84,7 +111,7 @@ pub fn prepare_settings_window(app: &AppHandle) {
 /// The main window was hidden. Leave the Dock and the app switcher; the
 /// menu-bar icon and overlay stay.
 pub fn settings_window_closed(app: &AppHandle) {
-    apply_policy(app, ActivationPolicy::Accessory);
+    apply_accessory(app);
     // Accessory can order windows out. The pill or island should stay on screen.
     if let Some(window) = app.get_webview_window("widget") {
         if let Err(err) = window.show() {

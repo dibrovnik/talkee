@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import { isWindows } from "./platform";
 import { getSystemAudioPermissionVerifiedV2, setSystemAudioPermissionVerifiedV2 } from "./store";
 
 export type PermissionStatus = "unknown" | "granted" | "denied" | "prompting";
@@ -59,6 +60,11 @@ export async function requestMicrophonePermission(): Promise<boolean> {
 }
 
 export async function checkAccessibilityPermission(): Promise<PermissionStatus> {
+  // Windows has no Accessibility (TCC) consent gate for synthetic paste:
+  // SendInput works without a permission prompt.
+  if (isWindows()) {
+    return "granted";
+  }
   try {
     const trusted = await invoke<boolean>("check_accessibility_permission");
     return trusted ? "granted" : "denied";
@@ -79,7 +85,9 @@ export async function checkSystemAudioPermission(): Promise<PermissionStatus> {
 }
 
 export function requiresSystemAudioPermission(): boolean {
-  return true;
+  // WASAPI loopback capture needs no consent prompt on Windows; only the
+  // macOS Core Audio tap goes through a verified-probe permission flow.
+  return !isWindows();
 }
 
 export async function requestSystemAudioPermission(): Promise<void> {

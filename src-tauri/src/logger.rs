@@ -61,17 +61,32 @@ fn archive_path(path: &std::path::Path, index: usize) -> PathBuf {
 }
 
 fn private_file(path: &std::path::Path, append: bool) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .append(append)
-        .mode(0o600)
-        .open(path)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    Ok(file)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .append(append)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows: the log lives under the user profile, which inherits the
+        // account ACL; there is no portable 0600 equivalent in std.
+        OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .append(append)
+            .open(path)
+    }
 }
 
 fn trim_oversized(path: &std::path::Path, limit: u64) -> std::io::Result<()> {
@@ -241,6 +256,7 @@ pub fn clear_logs() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -264,6 +280,7 @@ mod tests {
             "second\n"
         );
         assert!(!archive_path(&path, 4).exists());
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600

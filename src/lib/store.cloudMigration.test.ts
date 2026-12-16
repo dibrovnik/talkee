@@ -4,19 +4,22 @@ import { normalizeSavedSettings } from "./store";
 
 describe("legacy cloud mode migration", () => {
   it("moves cloud user with an installed local model to Local mode", () => {
-    const normalized = normalizeSavedSettings({
-      useOwnKey: false,
-      deviceToken: "device-jwt",
-      hotkey: "Command+Shift+Space",
-      language: "ru",
-      localModels: {
-        "whisper-large-v3-turbo": {
-          status: "downloaded",
-          downloadedAt: "2024-01-01T00:00:00.000Z",
+    const normalized = normalizeSavedSettings(
+      {
+        useOwnKey: false,
+        deviceToken: "device-jwt",
+        hotkey: "Command+Shift+Space",
+        language: "ru",
+        localModels: {
+          "whisper-large-v3-turbo": {
+            status: "downloaded",
+            downloadedAt: "2024-01-01T00:00:00.000Z",
+          },
         },
+        whisperEndpoint: "",
       },
-      whisperEndpoint: "",
-    });
+      "macos",
+    );
 
     expect(normalized.whisperEndpoint).toBe("http://127.0.0.1:8000");
     expect(normalized.whisperModel).toBe("whisper-large-v3-turbo");

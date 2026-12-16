@@ -3,8 +3,12 @@
 //! an OpenAI-compatible `/v1/chat/completions` endpoint so the desktop app can
 //! run summary locally. The GGUF model path is passed with `-m`.
 
-#[cfg(not(target_os = "macos"))]
-compile_error!("talkee supports macOS only");
+// Sidecars are spawned by the GUI app; a Windows GUI subsystem binary never
+// flashes a console window while stdio pipes keep working normally.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+compile_error!("talkee supports macOS and Windows only");
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};

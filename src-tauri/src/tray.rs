@@ -17,8 +17,29 @@ const TRAY_ID: &str = "talkee-main-tray";
 
 // Template images: macOS keeps only the alpha channel, so a single black glyph
 // works on both light and dark menu bars. The @2x bitmap keeps the glyph crisp.
+// Windows ignores the template flag and renders the bitmap as-is, so it gets
+// the full-color app icon instead of an invisible-on-dark-taskbar glyph.
+#[cfg(not(windows))]
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../icons/tray/tray@2x.png");
+#[cfg(not(windows))]
 const TRAY_ICON_RECORDING_PNG: &[u8] = include_bytes!("../icons/tray/tray-recording@2x.png");
+#[cfg(windows)]
+const TRAY_ICON_WINDOWS_PNG: &[u8] = include_bytes!("../icons/32x32.png");
+
+#[cfg(windows)]
+fn tray_icon_bytes(recording: bool) -> (&'static [u8], bool) {
+    let _ = recording;
+    (TRAY_ICON_WINDOWS_PNG, false)
+}
+
+#[cfg(not(windows))]
+fn tray_icon_bytes(recording: bool) -> (&'static [u8], bool) {
+    if recording {
+        (TRAY_ICON_RECORDING_PNG, true)
+    } else {
+        (TRAY_ICON_PNG, true)
+    }
+}
 const TRAY_OPEN_ID: &str = "talkee-tray-open";
 const TRAY_CALL_ID: &str = "talkee-tray-call";
 const TRAY_HISTORY_ID: &str = "talkee-tray-history";
@@ -283,8 +304,12 @@ pub fn setup(app: &App) -> tauri::Result<()> {
             None => {}
         });
 
-    let icon = Image::from_bytes(TRAY_ICON_PNG)?;
-    let tray = builder.icon(icon).icon_as_template(true).build(app)?;
+    let (icon_bytes, as_template) = tray_icon_bytes(false);
+    let icon = Image::from_bytes(icon_bytes)?;
+    let tray = builder
+        .icon(icon)
+        .icon_as_template(as_template)
+        .build(app)?;
     app.manage(TrayState {
         _tray: tray,
         call_item,
@@ -317,13 +342,9 @@ pub fn set_tray_recording(app: AppHandle, recording: bool) -> Result<(), String>
     let tray = app
         .tray_by_id(TRAY_ID)
         .ok_or_else(|| "tray icon is not initialized".to_string())?;
-    let bytes = if recording {
-        TRAY_ICON_RECORDING_PNG
-    } else {
-        TRAY_ICON_PNG
-    };
+    let (bytes, as_template) = tray_icon_bytes(recording);
     let icon = Image::from_bytes(bytes).map_err(|error| error.to_string())?;
-    tray.set_icon_with_as_template(Some(icon), true)
+    tray.set_icon_with_as_template(Some(icon), as_template)
         .map_err(|error| error.to_string())
 }
 

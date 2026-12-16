@@ -2,7 +2,7 @@ use crate::logger;
 #[cfg(debug_assertions)]
 use std::env;
 #[cfg(debug_assertions)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(debug_assertions)]
 use std::process::Command;
 use std::time::Instant;
@@ -26,9 +26,21 @@ fn ffmpeg_candidates() -> Vec<PathBuf> {
 }
 
 #[cfg(debug_assertions)]
+fn system_ffmpeg_command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+#[cfg(debug_assertions)]
 fn resolve_ffmpeg() -> Result<PathBuf, String> {
     for candidate in ffmpeg_candidates() {
-        if Command::new(&candidate)
+        if system_ffmpeg_command(&candidate)
             .arg("-version")
             .output()
             .map(|output| output.status.success())
@@ -86,7 +98,7 @@ pub(super) async fn run_ffmpeg(
             &format!("Running system ffmpeg fallback: {:?}", ffmpeg),
         );
         let started_at = Instant::now();
-        let output = Command::new(&ffmpeg)
+        let output = system_ffmpeg_command(&ffmpeg)
             .args(&args)
             .output()
             .map_err(|err| format!("Не удалось запустить системный ffmpeg: {}", err))?;

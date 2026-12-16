@@ -1,0 +1,11 @@
+[target.x86_64-pc-windows-msvc]
+# ct2rs (CTranslate2) on Windows is compiled with the static MSVC CRT (/MT)
+# and warns that the Rust side must match it, otherwise libcmt/libcpmt
+# collide with msvcrt at link time.
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+# Force the static MSVC CRT for the CMake-built dependencies (ct2rs and
+# llama-cpp-sys-2) through a toolchain file; `relative = true` resolves the
+# value against this `.cargo` directory so the path stays portable.
+CMAKE_TOOLCHAIN_FILE = { value = ".cargo/windows-msvc-static-crt.cmake", relative = true }

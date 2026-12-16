@@ -1,0 +1,6 @@
+if(MSVC)
+  message(STATUS "AFTER_INCLUDE policy before=${CMP0091}")
+  cmake_policy(SET CMP0091 NEW)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "" FORCE)
+  message(STATUS "AFTER_INCLUDE policy after=${CMP0091} runtime=${CMAKE_MSVC_RUNTIME_LIBRARY}")
+endif()

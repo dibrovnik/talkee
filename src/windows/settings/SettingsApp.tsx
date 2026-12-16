@@ -29,6 +29,7 @@ import {
 } from "../../lib/icons";
 import { logError } from "../../lib/logger";
 import { checkAllPermissions } from "../../lib/permissions";
+import { isWindows } from "../../lib/platform";
 import { watchReduceTransparency } from "../../lib/reduceTransparency";
 import {
   getHistoryIndex,
@@ -58,7 +59,7 @@ import { VocabularyTab } from "./tabs/vocabulary/VocabularyTab";
 import {
   CONTENT_DRAG_REGION_HEIGHT,
   readViewportWidth,
-  SIDEBAR_TRAFFIC_LIGHT_CLEARANCE,
+  sidebarTrafficLightClearance,
   sidebarWidth,
   workspaceBottomGutter,
   workspaceGutter,
@@ -233,7 +234,8 @@ export function SettingsApp(): ReactElement {
     Promise.all([getPermissionsPassed(), checkAllPermissions()])
       .then(async ([passed, permissions]) => {
         const hasRequiredStartupPermissions =
-          permissions.microphone !== "denied" && permissions.accessibility === "granted";
+          permissions.microphone !== "denied" &&
+          (isWindows() || permissions.accessibility === "granted");
         const shouldRecoverExistingInstall =
           !passed &&
           hasRequiredStartupPermissions &&
@@ -374,7 +376,7 @@ export function SettingsApp(): ReactElement {
               width: sidebarWidth(viewportWidth),
               // Leave room for the native macOS traffic lights, which float over
               // the overlay title bar at the top-left of the window.
-              padding: `${SIDEBAR_TRAFFIC_LIGHT_CLEARANCE}px var(--space-3) var(--space-6)`,
+              padding: `${sidebarTrafficLightClearance()}px var(--space-3) var(--space-6)`,
               display: "flex",
               flexDirection: "column",
               gap: "var(--space-4)",

@@ -3,8 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use objc2_foundation::NSString;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const MAX_TERMS: usize = 1000;
@@ -305,9 +305,7 @@ pub fn nfc(value: &str) -> String {
     if value.is_ascii() {
         return value.to_owned();
     }
-    NSString::from_str(value)
-        .precomposedStringWithCanonicalMapping()
-        .to_string()
+    value.nfc().collect()
 }
 
 fn collapse_whitespace(value: &str) -> String {

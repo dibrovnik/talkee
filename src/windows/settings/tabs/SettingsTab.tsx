@@ -16,6 +16,7 @@ import { type MsgKey, useI18n } from "../../../lib/i18n";
 import { IconMail } from "../../../lib/icons";
 import { logError, logInfo } from "../../../lib/logger";
 import { checkMicrophonePermission } from "../../../lib/permissions";
+import { isWindows } from "../../../lib/platform";
 import {
   type AppSettings,
   type AppSettingsPatch,
@@ -665,19 +666,23 @@ export function SettingsTab() {
             />
           }
         />
-        <FormRow
-          label={t("settings.dock.title")}
-          description={t("settings.dock.desc")}
-          control={
-            <Toggle
-              checked={settings.showInDock}
-              onChange={(checked) => {
-                void updateShowInDock(checked);
-              }}
-              ariaLabel={t("settings.dock.title")}
-            />
-          }
-        />
+        {/* The Dock toggle maps to the macOS activation policy; Windows has
+            no equivalent, so the row is hidden there. */}
+        {!isWindows() && (
+          <FormRow
+            label={t("settings.dock.title")}
+            description={t("settings.dock.desc")}
+            control={
+              <Toggle
+                checked={settings.showInDock}
+                onChange={(checked) => {
+                  void updateShowInDock(checked);
+                }}
+                ariaLabel={t("settings.dock.title")}
+              />
+            }
+          />
+        )}
         <FormRow
           label={t("settings.realtimeTranscription.title")}
           description={t("settings.realtimeTranscription.desc")}

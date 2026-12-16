@@ -1,3 +1,6 @@
+#[cfg(target_os = "windows")]
+mod windows_loopback;
+
 mod microphone;
 
 use crate::live_dictation::{
@@ -10,15 +13,19 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
+#[cfg(target_os = "macos")]
 use std::io::BufWriter;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
+#[cfg(target_os = "macos")]
 use objc2::AnyThread;
+#[cfg(target_os = "macos")]
 use objc2_core_audio::{
     kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceIsStackedKey,
     kAudioAggregateDeviceNameKey, kAudioAggregateDeviceTapAutoStartKey,
@@ -32,11 +39,14 @@ use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress,
     AudioObjectPropertySelector, CATapDescription, CATapMuteBehavior,
 };
+#[cfg(target_os = "macos")]
 use objc2_core_audio_types::{
     kAudioFormatFlagIsFloat, kAudioFormatFlagIsNonInterleaved, kAudioFormatFlagIsSignedInteger,
     kAudioFormatLinearPCM, AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp,
 };
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFRetained, CFString, CFType};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSArray, NSNumber, NSString, NSUUID};
 
 static SESSIONS: OnceLock<Mutex<HashMap<String, StoredCallCaptureSession>>> = OnceLock::new();
@@ -205,13 +215,19 @@ pub enum CallCaptureStatus {
     Failed,
 }
 
+#[cfg(target_os = "macos")]
+type PlatformCaptureState = MacosCallCaptureState;
+#[cfg(target_os = "windows")]
+type PlatformCaptureState = windows_loopback::WindowsCallCaptureState;
+
 struct StoredCallCaptureSession {
     session: CallCaptureSession,
     mic: Option<microphone::CallMicrophoneCapture>,
     system_live_session: Option<LiveDictationSession>,
-    macos: Option<MacosCallCaptureState>,
+    platform: Option<PlatformCaptureState>,
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Clone, Debug)]
 struct MacosCallCaptureState {
     tap_id: AudioObjectID,
@@ -220,6 +236,7 @@ struct MacosCallCaptureState {
     callback_state_ptr: usize,
 }
 
+#[cfg(target_os = "macos")]
 struct MacosAudioWriterState {
     writer: Mutex<SystemAudioWriter<BufWriter<File>>>,
     stream_description: AudioStreamBasicDescription,
@@ -431,7 +448,14 @@ fn default_true() -> bool {
 }
 
 fn platform_name() -> &'static str {
-    "macos"
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "macos"
+    }
 }
 
 fn call_capture_root(app: &AppHandle, _storage_dir: Option<&str>) -> Result<PathBuf, String> {
@@ -538,6 +562,9 @@ fn write_manifest_file(session: &CallCaptureSession, path: &Path) -> Result<(), 
         let _ = fs::remove_file(&temp_path);
         format!("Не удалось заменить manifest созвона: {}", err)
     })?;
+    // Directory fsync is a POSIX durability primitive; Windows cannot open a
+    // directory as a file and relies on the file-level sync above.
+    #[cfg(unix)]
     File::open(parent)
         .and_then(|directory| directory.sync_all())
         .map_err(|err| {
@@ -546,6 +573,8 @@ fn write_manifest_file(session: &CallCaptureSession, path: &Path) -> Result<(), 
                 err
             )
         })?;
+    #[cfg(not(unix))]
+    let _ = parent;
     Ok(())
 }
 
@@ -879,7 +908,7 @@ pub async fn start_call_capture(
         session: session.clone(),
         mic,
         system_live_session,
-        macos: platform_state,
+        platform: platform_state,
     });
     match sessions().lock() {
         Ok(mut guard) => {
@@ -1345,24 +1374,38 @@ pub fn get_system_audio_level(session_id: &str) -> Result<SystemAudioLevel, Stri
         .ok_or_else(|| "Активная запись созвона не найдена.".to_string())?;
 
     let state = stored
-        .macos
+        .platform
         .as_ref()
-        .ok_or_else(|| "Системная аудиодорожка macOS не запущена.".to_string())?;
-    if state.callback_state_ptr == 0 {
-        return Err("Системная аудиодорожка macOS недоступна.".to_string());
+        .ok_or_else(|| "Системная аудиодорожка не запущена.".to_string())?;
+
+    #[cfg(target_os = "macos")]
+    {
+        if state.callback_state_ptr == 0 {
+            return Err("Системная аудиодорожка macOS недоступна.".to_string());
+        }
+        // SAFETY: the callback state is owned by the stored session and is freed
+        // only by stop_platform_capture while the sessions mutex is held.
+        let callback_state =
+            unsafe { &*(state.callback_state_ptr as *const MacosAudioWriterState) };
+        let writer = callback_state
+            .writer
+            .lock()
+            .map_err(|_| "Не удалось прочитать уровень системного звука.".to_string())?;
+        Ok(SystemAudioLevel {
+            max_dbfs: writer.max_dbfs(),
+            frames_above_noise_floor: writer.frames_above_noise_floor(),
+            output_frames_written: writer.output_frames_written(),
+        })
     }
-    // SAFETY: the callback state is owned by the stored session and is freed
-    // only by stop_platform_capture while the sessions mutex is held.
-    let callback_state = unsafe { &*(state.callback_state_ptr as *const MacosAudioWriterState) };
-    let writer = callback_state
-        .writer
-        .lock()
-        .map_err(|_| "Не удалось прочитать уровень системного звука macOS.".to_string())?;
-    Ok(SystemAudioLevel {
-        max_dbfs: writer.max_dbfs(),
-        frames_above_noise_floor: writer.frames_above_noise_floor(),
-        output_frames_written: writer.output_frames_written(),
-    })
+    #[cfg(target_os = "windows")]
+    {
+        state.level()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = state;
+        Err("Захват системного звука на этой платформе не поддерживается.".to_string())
+    }
 }
 
 fn platform_targets() -> Vec<CaptureTarget> {
@@ -1370,14 +1413,14 @@ fn platform_targets() -> Vec<CaptureTarget> {
         id: "system-output".to_string(),
         label: "Системный звук".to_string(),
         kind: CaptureTargetKind::SystemOutput,
-        platform: "macos".to_string(),
+        platform: platform_name().to_string(),
     }]
 }
 
 fn start_platform_capture(
     session: &CallCaptureSession,
     req: &StartCallCaptureRequest,
-) -> Result<Option<MacosCallCaptureState>, String> {
+) -> Result<Option<PlatformCaptureState>, String> {
     if req.include_mic {
         logger::log_info(
             "CALL_CAPTURE",
@@ -1389,14 +1432,35 @@ fn start_platform_capture(
         return Ok(None);
     }
 
-    start_macos_system_audio_capture(session, req.save_audio)
+    #[cfg(target_os = "macos")]
+    {
+        start_macos_system_audio_capture(session, req.save_audio)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows_loopback::start_windows_system_audio_capture(session, req.save_audio)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Err("Захват системного звука на этой платформе не поддерживается.".to_string())
+    }
 }
 
+#[allow(unreachable_code)]
 fn stop_platform_capture(stored: &mut StoredCallCaptureSession) -> Result<(), String> {
-    let Some(state) = stored.macos.take() else {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(state) = stored.platform.take() {
+            state.stop_and_finalize();
+        }
+        return Ok(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    let Some(state) = stored.platform.take() else {
         return Ok(());
     };
 
+    #[cfg(target_os = "macos")]
     unsafe {
         let stop_status = AudioDeviceStop(state.aggregate_device_id, state.io_proc_id);
         if stop_status != 0 {
@@ -1470,6 +1534,7 @@ fn stop_platform_capture(stored: &mut StoredCallCaptureSession) -> Result<(), St
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn status_result(status: i32, operation: &str) -> Result<(), String> {
     if status == 0 {
         Ok(())
@@ -1478,6 +1543,7 @@ fn status_result(status: i32, operation: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn cf_key(value: &'static std::ffi::CStr) -> Result<CFRetained<CFString>, String> {
     let key = value
         .to_str()
@@ -1485,6 +1551,7 @@ fn cf_key(value: &'static std::ffi::CStr) -> Result<CFRetained<CFString>, String
     Ok(CFString::from_str(key))
 }
 
+#[cfg(target_os = "macos")]
 fn audio_property_address(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress {
         mSelector: selector,
@@ -1493,6 +1560,7 @@ fn audio_property_address(selector: AudioObjectPropertySelector) -> AudioObjectP
     }
 }
 
+#[cfg(target_os = "macos")]
 fn read_audio_property<T: Copy>(
     object_id: AudioObjectID,
     selector: AudioObjectPropertySelector,
@@ -1516,6 +1584,7 @@ fn read_audio_property<T: Copy>(
     Ok(value)
 }
 
+#[cfg(target_os = "macos")]
 fn current_audio_process_object() -> Result<AudioObjectID, String> {
     let mut address = audio_property_address(kAudioHardwarePropertyTranslatePIDToProcessObject);
     let pid = std::process::id() as i32;
@@ -1539,6 +1608,7 @@ fn current_audio_process_object() -> Result<AudioObjectID, String> {
     Ok(process_object)
 }
 
+#[cfg(target_os = "macos")]
 fn current_audio_process_object_for_tap() -> Result<AudioObjectID, String> {
     let required = REQUIRE_SELF_AUDIO_EXCLUSION.load(Ordering::SeqCst);
     let attempts = if required { 20 } else { 1 };
@@ -1556,6 +1626,7 @@ fn current_audio_process_object_for_tap() -> Result<AudioObjectID, String> {
         .unwrap_or_else(|| "CoreAudio did not return an audio process for Talkee.".to_string()))
 }
 
+#[cfg(target_os = "macos")]
 fn read_tap_stream_description(
     tap_id: AudioObjectID,
 ) -> Result<AudioStreamBasicDescription, String> {
@@ -1576,6 +1647,7 @@ fn read_tap_stream_description(
     )
 }
 
+#[cfg(target_os = "macos")]
 fn cf_type<T>(value: &T) -> &CFType
 where
     T: objc2_core_foundation::Type + AsRef<CFType>,
@@ -1583,6 +1655,7 @@ where
     <T as AsRef<CFType>>::as_ref(value)
 }
 
+#[cfg(target_os = "macos")]
 fn build_macos_aggregate_description(
     session_id: &str,
     tap_uuid: &str,
@@ -1631,6 +1704,7 @@ fn build_macos_aggregate_description(
     ))
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C-unwind" fn macos_system_audio_io_proc(
     _device: AudioObjectID,
     _now: NonNull<AudioTimeStamp>,
@@ -1786,6 +1860,11 @@ fn system_wav_spec() -> hound::WavSpec {
 
 fn system_track_path(session: &CallCaptureSession, save_audio: bool) -> Result<PathBuf, String> {
     if !save_audio {
+        // Live-only capture still needs a seekable WAV sink while recording;
+        // the Windows loopback removes this scratch file after finalize.
+        #[cfg(target_os = "windows")]
+        return Ok(PathBuf::from(&session.directory).join(".system-discarded.wav"));
+        #[cfg(not(target_os = "windows"))]
         return Ok(PathBuf::from("/dev/null"));
     }
     session
@@ -1796,6 +1875,7 @@ fn system_track_path(session: &CallCaptureSession, save_audio: bool) -> Result<P
         .ok_or_else(|| "В сессии созвона нет системной дорожки.".to_string())
 }
 
+#[cfg(target_os = "macos")]
 fn start_macos_system_audio_capture(
     session: &CallCaptureSession,
     save_audio: bool,

@@ -32,10 +32,11 @@
     "build:release": "bun scripts/build-release.mjs",
     "update:local": "bun scripts/update-local.mjs",
     "build:release:macos": "bun scripts/build-release.mjs macos",
+    "build:release:windows": "bun scripts/build-release-windows.mjs",
     "preview": "bun scripts/run-vite.mjs preview",
     "tauri": "bun scripts/run-tauri.mjs",
-    "logs": "tail -F ~/.talkee/talkee.log",
-    "logs:clear": "rm -f ~/.talkee/talkee.log ~/.talkee/talkee.log.1 ~/.talkee/talkee.log.2 ~/.talkee/talkee.log.3"
+    "logs": "bun scripts/logs.mjs",
+    "logs:clear": "bun scripts/logs.mjs --clear"
   },
   "dependencies": {
     "@animate-ui/react": "^2.4.6",

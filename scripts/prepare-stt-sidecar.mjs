@@ -13,6 +13,8 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { exeSuffixForTriple, sidecarFileName } from "./target-triple.mjs";
+
 const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const tauriDir = join(rootDir, "src-tauri");
 const llmManifest = join(tauriDir, "sidecars", "talkee-llm", "Cargo.toml");
@@ -46,6 +48,7 @@ function readTargetTriple() {
 }
 
 function markExecutable(path) {
+  if (process.platform === "win32") return;
   chmodSync(path, 0o755);
 }
 
@@ -96,7 +99,7 @@ if (profile === "release") {
 mkdirSync(binariesDir, { recursive: true });
 
 for (const sidecar of sidecars) {
-  const destinationBinary = join(binariesDir, `${sidecar}-${targetTriple}`);
+  const destinationBinary = join(binariesDir, sidecarFileName(sidecar, targetTriple));
   if (!existsSync(destinationBinary)) {
     writeFileSync(destinationBinary, placeholderContents);
     markExecutable(destinationBinary);
@@ -119,14 +122,15 @@ try {
   });
 } catch (error) {
   for (const sidecar of sidecars) {
-    removePlaceholder(join(binariesDir, `${sidecar}-${targetTriple}`));
+    removePlaceholder(join(binariesDir, sidecarFileName(sidecar, targetTriple)));
   }
   throw error;
 }
 
 for (const sidecar of sidecars) {
-  const sourceBinary = join(tauriDir, "target", profile, sidecar);
-  const destinationBinary = join(binariesDir, `${sidecar}-${targetTriple}`);
+  const exeSuffix = exeSuffixForTriple(targetTriple);
+  const sourceBinary = join(tauriDir, "target", profile, `${sidecar}${exeSuffix}`);
+  const destinationBinary = join(binariesDir, sidecarFileName(sidecar, targetTriple));
 
   if (!existsSync(sourceBinary)) {
     throw new Error(`${sidecar} binary was not built: ${sourceBinary}`);

@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { exeSuffixForTriple, resolveTargetTriple } from "./target-triple.mjs";
+
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = resolve(SCRIPT_DIR, "..");
 const MANIFEST_PATH = "src-tauri/Cargo.toml";
@@ -95,10 +97,12 @@ export function detectHostTriple(spawnSync = (cmd) => Bun.spawnSync(cmd, { stdou
     const match = text.match(/^host:\s*(.+)$/m);
     if (match) return match[1].trim();
   } catch {
-    // Fall through to the Apple Silicon default below.
+    // Fall through to the platform default below.
   }
-  return FALLBACK_TRIPLE;
+  return resolveTargetTriple([], {});
 }
+
+export { FALLBACK_TRIPLE };
 
 // `tauri-build` resolves externalBin entries and hard-errors when a
 // `binaries/<name>-<target-triple>` file is missing. Empty placeholders are
@@ -113,7 +117,7 @@ export function ensureSidecarPlaceholders({
   fs.mkdirSync(binariesDir, { recursive: true });
   const created = [];
   for (const name of names) {
-    const file = join(binariesDir, `${name}-${triple}`);
+    const file = join(binariesDir, `${name}-${triple}${exeSuffixForTriple(triple)}`);
     if (!fs.existsSync(file)) {
       fs.writeFileSync(file, "");
       created.push(file);

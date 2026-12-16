@@ -52,6 +52,7 @@ pub fn configure_main_widget_window(win: &WebviewWindow) -> Result<(), String> {
     }))
     .map_err(|e| e.to_string())?;
 
+    #[cfg(target_os = "macos")]
     {
         let main_thread_window = win.clone();
         win.run_on_main_thread(move || unsafe {
@@ -313,8 +314,12 @@ fn text_overlay_request_matches(
 /// take focus, so the material is pinned to the active state instead of
 /// following the (always inactive) window.
 fn overlay_effects() -> WindowEffectsConfig {
+    #[cfg(target_os = "windows")]
+    let effect = Effect::Acrylic;
+    #[cfg(not(target_os = "windows"))]
+    let effect = Effect::HudWindow;
     EffectsBuilder::new()
-        .effect(Effect::HudWindow)
+        .effect(effect)
         .state(EffectState::Active)
         .radius(OVERLAY_CORNER_RADIUS)
         .build()
@@ -384,6 +389,7 @@ pub fn ensure_widget_text_window(app: &AppHandle) -> Result<tauri::WebviewWindow
     Ok(win)
 }
 
+#[cfg(target_os = "macos")]
 fn exclude_from_window_cycle(win: &WebviewWindow) {
     let window = win.clone();
     if let Err(err) = win.run_on_main_thread(move || unsafe {
@@ -400,6 +406,11 @@ fn exclude_from_window_cycle(win: &WebviewWindow) {
         );
     }
 }
+
+// Windows has no Cmd+` window-cycle list to hide overlays from;
+// `skip_taskbar` already keeps them out of the taskbar.
+#[cfg(not(target_os = "macos"))]
+fn exclude_from_window_cycle(_win: &WebviewWindow) {}
 
 /// Maximum expanded height for the notice bubble (logical px) — keeps a very long
 /// hint from running off the top of the screen.
@@ -511,39 +522,55 @@ fn text_overlay_width(payload: &WidgetTextOverlayPayload) -> f64 {
 }
 
 fn order_widget_window_front(app: &AppHandle) -> Result<(), String> {
-    use objc2_app_kit::NSWindowCollectionBehavior;
-    use std::sync::mpsc;
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSWindowCollectionBehavior;
+        use std::sync::mpsc;
 
-    let handle = app.clone();
-    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        let handle = app.clone();
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
 
-    app.run_on_main_thread(move || {
-        let result = (|| -> Result<(), String> {
-            let Some(win) = handle.get_webview_window("widget") else {
-                return Ok(());
-            };
+        app.run_on_main_thread(move || {
+            let result = (|| -> Result<(), String> {
+                let Some(win) = handle.get_webview_window("widget") else {
+                    return Ok(());
+                };
 
-            unsafe {
-                let ns_win: &objc2_app_kit::NSWindow =
-                    &*win.ns_window().map_err(|e| e.to_string())?.cast();
-                ns_win.setCollectionBehavior(
-                    ns_win.collectionBehavior()
-                        | NSWindowCollectionBehavior::CanJoinAllSpaces
-                        | NSWindowCollectionBehavior::FullScreenAuxiliary
-                        | NSWindowCollectionBehavior::Stationary,
-                );
-                ns_win.orderFrontRegardless();
+                unsafe {
+                    let ns_win: &objc2_app_kit::NSWindow =
+                        &*win.ns_window().map_err(|e| e.to_string())?.cast();
+                    ns_win.setCollectionBehavior(
+                        ns_win.collectionBehavior()
+                            | NSWindowCollectionBehavior::CanJoinAllSpaces
+                            | NSWindowCollectionBehavior::FullScreenAuxiliary
+                            | NSWindowCollectionBehavior::Stationary,
+                    );
+                    ns_win.orderFrontRegardless();
+                }
+
+                Ok(())
+            })();
+
+            let _ = tx.send(result);
+        })
+        .map_err(|e| e.to_string())?;
+
+        return rx
+            .recv()
+            .map_err(|e| format!("Failed to receive widget activation result: {}", e))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // `show` + always-on-top raises the pill without stealing keyboard
+        // focus from the app the user is dictating into.
+        if let Some(win) = app.get_webview_window("widget") {
+            win.set_always_on_top(true).map_err(|e| e.to_string())?;
+            if !win.is_visible().map_err(|e| e.to_string())? {
+                win.show().map_err(|e| e.to_string())?;
             }
-
-            Ok(())
-        })();
-
-        let _ = tx.send(result);
-    })
-    .map_err(|e| e.to_string())?;
-
-    rx.recv()
-        .map_err(|e| format!("Failed to receive widget activation result: {}", e))?
+        }
+        Ok(())
+    }
 }
 
 fn resize_widget_window(
@@ -552,51 +579,84 @@ fn resize_widget_window(
     height: f64,
     expanded_offset_ratio: f64,
 ) -> Result<(), String> {
-    use std::sync::mpsc;
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::mpsc;
 
-    let handle = app.clone();
-    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        let handle = app.clone();
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
 
-    app.run_on_main_thread(move || {
-        let result = (|| -> Result<(), String> {
-            let Some(win) = handle.get_webview_window("widget") else {
-                return Ok(());
-            };
+        app.run_on_main_thread(move || {
+            let result = (|| -> Result<(), String> {
+                let Some(win) = handle.get_webview_window("widget") else {
+                    return Ok(());
+                };
 
-            unsafe {
-                let ns_win: &objc2_app_kit::NSWindow =
-                    &*win.ns_window().map_err(|e| e.to_string())?.cast();
-                let frame = ns_win.frame();
-                // NSWindow frames are measured in macOS points, matching Tauri
-                // logical sizes. Do not multiply by scale factor here, or the
-                // resize anchor drifts away from the visible widget center.
-                let target_width = width;
-                let target_height = height;
-                let next_x = frame.origin.x
-                    + centered_resize_offset(frame.size.width, target_width, expanded_offset_ratio);
-                let next_y = frame.origin.y
-                    + centered_resize_offset(
-                        frame.size.height,
-                        target_height,
-                        expanded_offset_ratio,
+                unsafe {
+                    let ns_win: &objc2_app_kit::NSWindow =
+                        &*win.ns_window().map_err(|e| e.to_string())?.cast();
+                    let frame = ns_win.frame();
+                    // NSWindow frames are measured in macOS points, matching Tauri
+                    // logical sizes. Do not multiply by scale factor here, or the
+                    // resize anchor drifts away from the visible widget center.
+                    let target_width = width;
+                    let target_height = height;
+                    let next_x = frame.origin.x
+                        + centered_resize_offset(
+                            frame.size.width,
+                            target_width,
+                            expanded_offset_ratio,
+                        );
+                    let next_y = frame.origin.y
+                        + centered_resize_offset(
+                            frame.size.height,
+                            target_height,
+                            expanded_offset_ratio,
+                        );
+                    let next_frame = objc2_foundation::NSRect::new(
+                        objc2_foundation::NSPoint::new(next_x, next_y),
+                        objc2_foundation::NSSize::new(target_width, target_height),
                     );
-                let next_frame = objc2_foundation::NSRect::new(
-                    objc2_foundation::NSPoint::new(next_x, next_y),
-                    objc2_foundation::NSSize::new(target_width, target_height),
-                );
 
-                ns_win.setFrame_display(next_frame, true);
-            }
+                    ns_win.setFrame_display(next_frame, true);
+                }
 
-            Ok(())
-        })();
+                Ok(())
+            })();
 
-        let _ = tx.send(result);
-    })
-    .map_err(|e| e.to_string())?;
+            let _ = tx.send(result);
+        })
+        .map_err(|e| e.to_string())?;
 
-    rx.recv()
-        .map_err(|e| format!("Failed to receive resize result: {}", e))?
+        return rx
+            .recv()
+            .map_err(|e| format!("Failed to receive resize result: {}", e))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Portable resize: work in logical units, anchor on the current
+        // logical position so expansion grows around the pill center.
+        let Some(win) = app.get_webview_window("widget") else {
+            return Ok(());
+        };
+        let position = win.outer_position().map_err(|e| e.to_string())?;
+        let size = win.outer_size().map_err(|e| e.to_string())?;
+        let scale = win.scale_factor().map_err(|e| e.to_string())?;
+        let current_width = size.width as f64 / scale;
+        let current_height = size.height as f64 / scale;
+        let next_x_logical = position.x as f64 / scale
+            + centered_resize_offset(current_width, width, expanded_offset_ratio);
+        let next_y_logical = position.y as f64 / scale
+            + centered_resize_offset(current_height, height, expanded_offset_ratio);
+        win.set_size(tauri::Size::Logical(tauri::LogicalSize { width, height }))
+            .map_err(|e| e.to_string())?;
+        win.set_position(tauri::Position::Logical(tauri::LogicalPosition {
+            x: next_x_logical,
+            y: next_y_logical,
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 #[tauri::command]

@@ -152,7 +152,7 @@ export function scanRepository(rootDir, allowlist, targets = SCAN_TARGETS) {
 
   for (const abs of collectFiles(rootDir, targets)) {
     const content = readFileSync(abs, "utf8");
-    findings.push(...scanContent(relative(rootDir, abs), content, allowlist));
+    findings.push(...scanContent(relative(rootDir, abs).split("\\").join("/"), content, allowlist));
   }
 
   return findings;

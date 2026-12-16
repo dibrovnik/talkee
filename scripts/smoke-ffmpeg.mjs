@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { exeSuffixForTriple } from "./target-triple.mjs";
+
 const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const fixturesDir = join(rootDir, "src-tauri", "tests", "fixtures", "media");
 
@@ -30,7 +32,13 @@ function resolveFfmpeg() {
     return process.env.TALKEE_FFMPEG_BINARY.trim();
   }
 
-  const bundled = join(rootDir, "src-tauri", "binaries", `talkee-ffmpeg-${readTargetTriple()}`);
+  const triple = readTargetTriple();
+  const bundled = join(
+    rootDir,
+    "src-tauri",
+    "binaries",
+    `talkee-ffmpeg-${triple}${exeSuffixForTriple(triple)}`,
+  );
 
   if (existsSync(bundled)) {
     return bundled;

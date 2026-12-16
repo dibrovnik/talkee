@@ -26,6 +26,40 @@ function formatMb(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
 }
 
+if (process.argv.includes("windows")) {
+  const nsisDir = join(
+    rootDir,
+    "src-tauri",
+    "target",
+    "x86_64-pc-windows-msvc",
+    "release",
+    "bundle",
+    "nsis",
+  );
+  const installers = existsSync(nsisDir)
+    ? readdirSync(nsisDir).filter((name) => name.endsWith("-setup.exe"))
+    : [];
+  if (installers.length === 0) {
+    console.error(
+      `NSIS installer not found under ${nsisDir}. Run bun run build:release:windows first.`,
+    );
+    process.exit(1);
+  }
+  for (const installer of installers) {
+    const installerPath = join(nsisDir, installer);
+    console.log(`Installer ${installer}: ${formatMb(statSync(installerPath).size)}`);
+  }
+  const binariesDirPath = join(rootDir, "src-tauri", "binaries");
+  for (const sidecar of ["talkee-stt", "talkee-diarize", "talkee-llm", "talkee-ffmpeg"]) {
+    const exe = join(binariesDirPath, `${sidecar}-x86_64-pc-windows-msvc.exe`);
+    if (existsSync(exe)) {
+      console.log(`  ${sidecar}: ${formatMb(statSync(exe).size)}`);
+    }
+  }
+  console.log("Windows bundle report OK (no size budget enforced for the LGPL ffmpeg build)");
+  process.exit(0);
+}
+
 if (!existsSync(appPath)) {
   console.error(`App bundle not found at ${appPath}. Run bun run build:release:macos first.`);
   process.exit(1);

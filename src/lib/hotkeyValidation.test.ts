@@ -13,9 +13,11 @@ import {
 
 describe("validateHotkey", () => {
   test("accepts modifier + letter", () => {
-    expect(validateHotkey("Ctrl+A").valid).toBe(true);
-    expect(validateHotkey("Command+Shift+Space").valid).toBe(true);
-    expect(validateHotkey("Alt+Z").valid).toBe(true);
+    expect(validateHotkey("Ctrl+A", "macos").valid).toBe(true);
+    expect(validateHotkey("Command+Shift+Space", "macos").valid).toBe(true);
+    expect(validateHotkey("Alt+Z", "macos").valid).toBe(true);
+    expect(validateHotkey("Ctrl+A", "windows").valid).toBe(true);
+    expect(validateHotkey("Alt+Z", "windows").valid).toBe(true);
   });
 
   test("accepts F-key with a modifier", () => {
@@ -114,25 +116,27 @@ describe("validateHotkey", () => {
 
 describe("normalizeHotkey", () => {
   test("normalizes modifier aliases", () => {
-    const result = normalizeHotkey("cmd+option+a");
+    const result = normalizeHotkey("cmd+option+a", "macos");
     expect(result.valid).toBe(true);
     expect(result.normalized).toBe("Alt+Command+A");
   });
 
   test("normalizes option to Alt", () => {
-    const result = normalizeHotkey("option+space");
+    const result = normalizeHotkey("option+space", "macos");
     expect(result.valid).toBe(true);
     expect(result.normalized).toBe("Alt+Space");
   });
 
   test("orders modifiers consistently", () => {
-    const result = normalizeHotkey("Command+Alt+X");
+    const result = normalizeHotkey("Command+Alt+X", "macos");
     expect(result.valid).toBe(true);
     expect(result.normalized).toBe("Alt+Command+X");
+    const windowsResult = normalizeHotkey("Command+Alt+X", "windows");
+    expect(windowsResult.valid).toBe(false);
   });
 
   test("normalizes meta to Command", () => {
-    const result = normalizeHotkey("meta+K");
+    const result = normalizeHotkey("meta+K", "macos");
     expect(result.valid).toBe(true);
     expect(result.normalized).toBe("Command+K");
   });
@@ -156,7 +160,7 @@ describe("normalizeHotkey", () => {
   });
 
   test("handles Space key alias", () => {
-    const result = normalizeHotkey("cmd+shift+space");
+    const result = normalizeHotkey("cmd+shift+space", "macos");
     expect(result.valid).toBe(true);
     expect(result.normalized).toBe("Shift+Command+Space");
   });

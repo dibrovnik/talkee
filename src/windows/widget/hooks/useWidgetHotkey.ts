@@ -16,6 +16,7 @@ import {
 } from "../../../lib/hotkeyEvents";
 import { useI18n } from "../../../lib/i18n";
 import { logError, logInfo } from "../../../lib/logger";
+import { isMacOS } from "../../../lib/platform";
 import {
   type AppSettings,
   DEFAULT_HOTKEY,
@@ -184,7 +185,7 @@ export function useWidgetHotkey({
       }
 
       const eventHotkey = hotkeyForComparison(event.hotkey);
-      if (isUnsafeMacGlobalHotkey(eventHotkey)) {
+      if (isUnsafeMacGlobalHotkey(eventHotkey, isMacOS())) {
         selectionHotkeyArmedRef.current = false;
         dispatch({ type: "RESET_HOTKEY_STATE" });
         logError("HOTKEY", `Ignored unsafe macOS system hotkey event: ${event.hotkey}`);

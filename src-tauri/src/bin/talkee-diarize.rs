@@ -1,5 +1,9 @@
-#[cfg(not(target_os = "macos"))]
-compile_error!("talkee supports macOS only");
+// Sidecars are spawned by the GUI app; a Windows GUI subsystem binary never
+// flashes a console window while stdio pipes keep working normally.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+compile_error!("talkee supports macOS and Windows only");
 
 use hound::WavReader;
 use serde::Deserialize;
@@ -14,6 +18,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Spawns a helper process without flashing a console window on Windows.
+/// The sidecar itself is a GUI-subsystem binary, so console children
+/// (python/tar/sherpa) would otherwise allocate a visible console.
+fn child_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
 
 const SERVER_NAME: &str = "talkee-diarize";
 const MODEL_ID: &str = "sherpa-diarization-pyannote-titanet-int8";
@@ -316,6 +334,11 @@ const PORTABLE_PYTHON_ASSETS: &[PortablePythonAsset] = &[
         target: "x86_64-apple-darwin",
         url: "https://github.com/astral-sh/python-build-standalone/releases/download/20260510/cpython-3.12.13%2B20260510-x86_64-apple-darwin-install_only.tar.gz",
         sha256: "cd369e76973c3179bc578230d8615ab621968ed758c5e32f636eecef4ad79894",
+    },
+    PortablePythonAsset {
+        target: "x86_64-pc-windows-msvc",
+        url: "https://github.com/astral-sh/python-build-standalone/releases/download/20260510/cpython-3.12.13%2B20260510-x86_64-pc-windows-msvc-install_only.tar.gz",
+        sha256: "346dfbcb95171dd6d1275e6f8cb2e656cc15cb054c399ae54db57bfad4b1a60f",
     },
 ];
 
@@ -852,7 +875,7 @@ fn run_sherpa_binary_diarization(
     input_path: &Path,
     binary: &Path,
 ) -> Result<DiarizationOutput, (u16, String)> {
-    let output = Command::new(binary)
+    let output = child_command(binary)
         .arg(format!(
             "--segmentation.pyannote-model={}",
             segmentation_path(config).to_string_lossy()
@@ -970,7 +993,7 @@ fn ensure_sherpa_python_env(config: &RuntimeConfig) -> Result<(), (u16, String)>
 }
 
 fn python_imports_sherpa(python: &Path) -> bool {
-    Command::new(python)
+    child_command(python)
         .args(["-c", "import sherpa_onnx"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -980,7 +1003,7 @@ fn python_imports_sherpa(python: &Path) -> bool {
 }
 
 fn command_runs(path: &Path, args: &[&str]) -> bool {
-    Command::new(path)
+    child_command(path)
         .args(args)
         .output()
         .map(|output| {
@@ -1009,7 +1032,7 @@ fn run_sherpa_python_diarization(
     } else {
         PathBuf::from("-")
     };
-    let output = Command::new(&python)
+    let output = child_command(&python)
         .arg(&script_path)
         .arg(segmentation_path(config))
         .arg(embedding_path(config))
@@ -1066,7 +1089,7 @@ fn run_embedding_script(
         )
     })?;
 
-    let output = Command::new(&python)
+    let output = child_command(&python)
         .arg(&script_path)
         .arg(voiceprint_path(config))
         .arg(input_path)
@@ -1178,7 +1201,7 @@ fn normalize_embedding(embedding: &mut [f32]) {
 }
 
 fn validate_sherpa_python_runtime(config: &RuntimeConfig, python: &Path) -> bool {
-    Command::new(python)
+    child_command(python)
         .arg("-c")
         .arg(SHERPA_PYTHON_VALIDATE_SCRIPT)
         .arg(segmentation_path(config))
@@ -1250,7 +1273,7 @@ fn create_sherpa_venv(venv_dir: &Path, force_portable_python: bool) -> Result<()
             .map(Ok)
             .unwrap_or_else(|| install_portable_python(venv_dir))?
     };
-    let output = Command::new(&python)
+    let output = child_command(&python)
         .args(["-m", "venv"])
         .arg(venv_dir)
         .stdout(Stdio::piped())
@@ -1280,7 +1303,7 @@ fn create_sherpa_venv(venv_dir: &Path, force_portable_python: bool) -> Result<()
 
 fn install_sherpa_dependencies(venv_python: &Path) -> Result<(), String> {
     let package = format!("sherpa-onnx=={}", SHERPA_ONNX_VERSION);
-    let output = Command::new(venv_python)
+    let output = child_command(venv_python)
         .args(["-m", "pip", "install", "--upgrade", "pip", &package])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1308,16 +1331,24 @@ fn command_output_message(output: &std::process::Output, fallback: &str) -> Stri
 }
 
 fn venv_bin_dir(venv_dir: &Path) -> PathBuf {
-    venv_dir.join("bin")
+    if cfg!(windows) {
+        venv_dir.join("Scripts")
+    } else {
+        venv_dir.join("bin")
+    }
 }
 
 fn venv_python_path(venv_dir: &Path) -> PathBuf {
-    venv_bin_dir(venv_dir).join("python")
+    if cfg!(windows) {
+        venv_bin_dir(venv_dir).join("python.exe")
+    } else {
+        venv_bin_dir(venv_dir).join("python")
+    }
 }
 
 fn venv_is_usable(python: &Path) -> bool {
     python_is_supported_path(python)
-        && Command::new(python)
+        && child_command(python)
             .args(["-c", "import pip, pyexpat, xml.parsers.expat"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1333,17 +1364,25 @@ fn find_system_python() -> Option<String> {
         .filter(|value| python_is_supported(value))
         .filter(|value| python_supports_venv(value))
         .or_else(|| {
-            [
-                "python3.12",
-                "python3.11",
-                "python3.10",
-                "python3.13",
-                "python3",
-                "python",
-            ]
-            .into_iter()
-            .find(|candidate| python_is_supported(candidate) && python_supports_venv(candidate))
-            .map(str::to_string)
+            // On Windows the versioned `python3.x` names are usually Microsoft
+            // Store stubs; `python` and the `py` launcher are the real entries.
+            let candidates: &[&str] = if cfg!(windows) {
+                &["python", "py"]
+            } else {
+                &[
+                    "python3.12",
+                    "python3.11",
+                    "python3.10",
+                    "python3.13",
+                    "python3",
+                    "python",
+                ]
+            };
+            candidates
+                .iter()
+                .copied()
+                .find(|candidate| python_is_supported(candidate) && python_supports_venv(candidate))
+                .map(str::to_string)
         })
 }
 
@@ -1410,9 +1449,13 @@ fn install_portable_python(venv_dir: &Path) -> Result<String, (u16, String)> {
         )
     })?;
 
-    let output = Command::new("/usr/bin/tar")
+    // bsdtar ships with Windows (System32\tar.exe) and auto-detects the
+    // gzip tarball via `-xf`; macOS keeps the explicit `/usr/bin/tar -xzf`.
+    let tar_program = if cfg!(windows) { "tar" } else { "/usr/bin/tar" };
+    let tar_flag = if cfg!(windows) { "-xf" } else { "-xzf" };
+    let output = child_command(tar_program)
         .args([
-            "-xzf",
+            tar_flag,
             &archive_path.to_string_lossy(),
             "-C",
             &temp_dir.to_string_lossy(),
@@ -1478,7 +1521,13 @@ fn portable_python_dir(engine_dir: &Path) -> PathBuf {
 }
 
 fn portable_python_path(engine_dir: &Path) -> PathBuf {
-    portable_python_dir(engine_dir).join("bin").join("python3")
+    // The install_only Windows layout puts python.exe at the archive root;
+    // the macOS layout keeps it under bin/.
+    if cfg!(windows) {
+        portable_python_dir(engine_dir).join("python.exe")
+    } else {
+        portable_python_dir(engine_dir).join("bin").join("python3")
+    }
 }
 
 fn portable_python_asset() -> Option<&'static PortablePythonAsset> {
@@ -1492,6 +1541,7 @@ fn platform_target() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "aarch64-apple-darwin",
         ("macos", "x86_64") => "x86_64-apple-darwin",
+        ("windows", "x86_64") => "x86_64-pc-windows-msvc",
         _ => "unsupported",
     }
 }
@@ -1509,7 +1559,7 @@ fn verify_sha256(bytes: &[u8], expected: &str) -> Result<(), (u16, String)> {
 }
 
 fn python_is_supported(name: &str) -> bool {
-    let output = Command::new(name)
+    let output = child_command(name)
         .args([
             "-c",
             "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')",
@@ -1533,7 +1583,7 @@ fn python_is_supported(name: &str) -> bool {
 }
 
 fn python_supports_venv(name: &str) -> bool {
-    Command::new(name)
+    child_command(name)
         .args(["-c", "import venv, ensurepip, pyexpat, xml.parsers.expat"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1543,7 +1593,7 @@ fn python_supports_venv(name: &str) -> bool {
 }
 
 fn python_is_supported_path(path: &Path) -> bool {
-    let output = Command::new(path)
+    let output = child_command(path)
         .args([
             "-c",
             "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')",

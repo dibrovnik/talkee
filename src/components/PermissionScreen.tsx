@@ -12,7 +12,9 @@ import {
   type PermissionStatus,
   requestMicrophonePermission,
   requestSystemAudioPermission,
+  requiresSystemAudioPermission,
 } from "../lib/permissions";
+import { isWindows } from "../lib/platform";
 import { getSettings } from "../lib/store";
 import { scaleWidgetDimension } from "../lib/widgetScale";
 import { Badge } from "../ui/Badge";
@@ -99,7 +101,7 @@ interface PermissionScreenProps {
 }
 
 interface AppRuntimeInfo {
-  platform: "macos";
+  platform: string;
   executablePath: string;
   bundlePath: string;
   launchedViaTranslocation: boolean;
@@ -110,7 +112,7 @@ interface AppRuntimeInfo {
 type TranslateFn = ReturnType<typeof useI18n>["t"];
 
 function microphoneHelpText(t: TranslateFn): string {
-  return t("permission.micHelp.macos");
+  return isWindows() ? t("permission.micHelp.windows") : t("permission.micHelp.macos");
 }
 
 export function PermissionScreen({
@@ -330,13 +332,18 @@ export function PermissionScreen({
     onComplete();
   };
 
-  const requiresAccessibility = true;
-  const requiresSystemAudio = true;
+  // Windows has neither a TCC Accessibility consent nor a system-audio
+  // permission prompt: paste goes through SendInput and call capture through
+  // WASAPI loopback, so only the microphone row remains.
+  const requiresAccessibility = !isWindows();
+  const requiresSystemAudio = requiresSystemAudioPermission();
   // In dev mode the binary lives in the build target dir (e.g. /Volumes/...),
   // which is not /Applications - but that's expected, so skip the warning.
-  const shouldShowInstallWarning = import.meta.env.DEV
-    ? false
-    : Boolean(runtimeInfo?.shouldMoveToApplications);
+  // The warning itself is macOS-only (App Translocation / mounted volumes).
+  const shouldShowInstallWarning =
+    !import.meta.env.DEV &&
+    runtimeInfo?.platform === "macos" &&
+    Boolean(runtimeInfo?.shouldMoveToApplications);
   const pastePermissionTitle = t("permission.paste.titleAccessibility");
   const pastePermissionDescription = t("permission.paste.descAccessibility");
   const pastePermissionHelpText = shouldShowInstallWarning
@@ -422,40 +429,42 @@ export function PermissionScreen({
           />
         )}
 
-        <PermissionRow
-          icon={<IconKeyboard size={16} />}
-          title={pastePermissionTitle}
-          description={pastePermissionDescription}
-          status={
-            requiresAccessibility && shouldShowInstallWarning
-              ? "denied"
-              : requiresAccessibility
-                ? accStatus
-                : "granted"
-          }
-          onAction={() => {
-            if (shouldShowInstallWarning) {
-              void openPath("/Applications");
-              return;
+        {requiresAccessibility && (
+          <PermissionRow
+            icon={<IconKeyboard size={16} />}
+            title={pastePermissionTitle}
+            description={pastePermissionDescription}
+            status={
+              requiresAccessibility && shouldShowInstallWarning
+                ? "denied"
+                : requiresAccessibility
+                  ? accStatus
+                  : "granted"
             }
+            onAction={() => {
+              if (shouldShowInstallWarning) {
+                void openPath("/Applications");
+                return;
+              }
 
-            if (accessibilityRestartSuggested) {
-              void handleRestartAndCheck();
-              return;
+              if (accessibilityRestartSuggested) {
+                void handleRestartAndCheck();
+                return;
+              }
+
+              void handleAccessibilityRequest();
+            }}
+            actionLabel={
+              accessibilityRestartSuggested
+                ? restarting
+                  ? t("permission.button.restarting")
+                  : t("permission.button.restartAndCheck")
+                : undefined
             }
-
-            void handleAccessibilityRequest();
-          }}
-          actionLabel={
-            accessibilityRestartSuggested
-              ? restarting
-                ? t("permission.button.restarting")
-                : t("permission.button.restartAndCheck")
-              : undefined
-          }
-          actionDisabled={restarting}
-          helpText={pastePermissionHelpText}
-        />
+            actionDisabled={restarting}
+            helpText={pastePermissionHelpText}
+          />
+        )}
       </div>
 
       {(accStatus === "prompting" ||

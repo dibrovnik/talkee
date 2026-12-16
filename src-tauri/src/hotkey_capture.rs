@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 mod macos {
     use std::cell::RefCell;
     use std::ptr;
@@ -611,4 +612,391 @@ mod macos {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod windows {
+    use serde::Serialize;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
+    use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+
+    const HOTKEY_CAPTURE_EVENT: &str = "native-hotkey-capture";
+
+    #[derive(Clone, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct NativeHotkeyCapturePayload {
+        request_id: String,
+        target: String,
+        status: String,
+        hotkey: Option<String>,
+        message: Option<String>,
+    }
+
+    struct CaptureThread {
+        stop: Arc<AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    static CAPTURE: OnceLock<Mutex<Option<CaptureThread>>> = OnceLock::new();
+
+    fn capture_slot() -> &'static Mutex<Option<CaptureThread>> {
+        CAPTURE.get_or_init(|| Mutex::new(None))
+    }
+
+    fn emit(
+        app: &AppHandle,
+        window_label: &str,
+        request_id: &str,
+        target: &str,
+        status: &str,
+        hotkey: Option<String>,
+        message: Option<String>,
+    ) {
+        let _ = app.emit_to(
+            window_label,
+            HOTKEY_CAPTURE_EVENT,
+            NativeHotkeyCapturePayload {
+                request_id: request_id.to_string(),
+                target: target.to_string(),
+                status: status.to_string(),
+                hotkey,
+                message,
+            },
+        );
+    }
+
+    fn is_down(vk: i32) -> bool {
+        (unsafe { GetAsyncKeyState(vk) } as u16) & 0x8000 != 0
+    }
+
+    #[derive(Clone, Copy, Default, PartialEq, Eq)]
+    struct Modifiers {
+        control: bool,
+        alt: bool,
+        shift: bool,
+        command: bool,
+    }
+
+    impl Modifiers {
+        fn any(&self) -> bool {
+            self.control || self.alt || self.shift || self.command
+        }
+        fn is_empty(&self) -> bool {
+            !self.any()
+        }
+        fn merged(&self, other: &Modifiers) -> Modifiers {
+            Modifiers {
+                control: self.control || other.control,
+                alt: self.alt || other.alt,
+                shift: self.shift || other.shift,
+                command: self.command || other.command,
+            }
+        }
+        fn label(&self, main_key: Option<&str>) -> String {
+            let mut parts: Vec<&str> = Vec::new();
+            if self.control {
+                parts.push("Control");
+            }
+            if self.alt {
+                parts.push("Alt");
+            }
+            if self.shift {
+                parts.push("Shift");
+            }
+            if self.command {
+                parts.push("Command");
+            }
+            if let Some(main_key) = main_key {
+                parts.push(main_key);
+            }
+            parts.join("+")
+        }
+    }
+
+    fn current_modifiers() -> Modifiers {
+        Modifiers {
+            control: is_down(0x11),
+            alt: is_down(0x12),
+            shift: is_down(0x10),
+            command: is_down(0x5B) || is_down(0x5C),
+        }
+    }
+
+    fn main_key_name(vk: i32) -> Option<&'static str> {
+        match vk {
+            0x41 => Some("A"),
+            0x42 => Some("B"),
+            0x43 => Some("C"),
+            0x44 => Some("D"),
+            0x45 => Some("E"),
+            0x46 => Some("F"),
+            0x47 => Some("G"),
+            0x48 => Some("H"),
+            0x49 => Some("I"),
+            0x4A => Some("J"),
+            0x4B => Some("K"),
+            0x4C => Some("L"),
+            0x4D => Some("M"),
+            0x4E => Some("N"),
+            0x4F => Some("O"),
+            0x50 => Some("P"),
+            0x51 => Some("Q"),
+            0x52 => Some("R"),
+            0x53 => Some("S"),
+            0x54 => Some("T"),
+            0x55 => Some("U"),
+            0x56 => Some("V"),
+            0x57 => Some("W"),
+            0x58 => Some("X"),
+            0x59 => Some("Y"),
+            0x5A => Some("Z"),
+            0x30 => Some("0"),
+            0x31 => Some("1"),
+            0x32 => Some("2"),
+            0x33 => Some("3"),
+            0x34 => Some("4"),
+            0x35 => Some("5"),
+            0x36 => Some("6"),
+            0x37 => Some("7"),
+            0x38 => Some("8"),
+            0x39 => Some("9"),
+            0x0D => Some("Enter"),
+            0x20 => Some("Space"),
+            0x25 => Some("Left"),
+            0x26 => Some("Up"),
+            0x27 => Some("Right"),
+            0x28 => Some("Down"),
+            0x70 => Some("F1"),
+            0x71 => Some("F2"),
+            0x72 => Some("F3"),
+            0x73 => Some("F4"),
+            0x74 => Some("F5"),
+            0x75 => Some("F6"),
+            0x76 => Some("F7"),
+            0x77 => Some("F8"),
+            0x78 => Some("F9"),
+            0x79 => Some("F10"),
+            0x7A => Some("F11"),
+            0x7B => Some("F12"),
+            _ => None,
+        }
+    }
+
+    const MAIN_KEY_VKS: &[i32] = &[
+        0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F,
+        0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x30, 0x31, 0x32, 0x33,
+        0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x0D, 0x20, 0x25, 0x26, 0x27, 0x28, 0x70, 0x71, 0x72,
+        0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x7B,
+    ];
+
+    fn stop_thread() {
+        let mut guard = match capture_slot().lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(mut thread) = guard.take() {
+            thread.stop.store(true, Ordering::SeqCst);
+            if let Some(handle) = thread.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    pub fn start_capture(
+        window: &WebviewWindow,
+        request_id: String,
+        target: String,
+    ) -> Result<(), String> {
+        if request_id.trim().is_empty() {
+            return Err("Hotkey capture requestId is required".to_string());
+        }
+        if target != "dictation"
+            && target != "selection"
+            && target != "cleanup"
+            && target != "dictationCleanup"
+            && target != "vocabularyCorrection"
+        {
+            return Err(format!("Unsupported hotkey target: {}", target));
+        }
+        stop_thread();
+
+        let app = window.app_handle().clone();
+        let window_label = window.label().to_string();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_clone = Arc::clone(&stop);
+        let handle = std::thread::Builder::new()
+            .name("talkee-hotkey-capture".to_string())
+            .spawn(move || {
+                emit(
+                    &app,
+                    &window_label,
+                    &request_id,
+                    &target,
+                    "listening",
+                    None,
+                    Some("Нажмите новую комбинацию.".to_string()),
+                );
+                let mut captured = Modifiers::default();
+                let mut main_vk: Option<i32> = None;
+                let mut main_name: Option<&'static str> = None;
+                let mut main_released = false;
+                let mut candidate: Option<String> = None;
+                let mut last_preview: Option<String> = None;
+                let mut prev_down: std::collections::HashMap<i32, bool> =
+                    std::collections::HashMap::new();
+                let mut prev_escape = false;
+
+                while !stop_clone.load(Ordering::SeqCst) {
+                    let modifiers = current_modifiers();
+                    let escape_down = is_down(0x1B);
+                    if escape_down && !prev_escape && modifiers.is_empty() && main_vk.is_none() {
+                        emit(
+                            &app,
+                            &window_label,
+                            &request_id,
+                            &target,
+                            "cancelled",
+                            None,
+                            Some("Ввод отменен.".to_string()),
+                        );
+                        break;
+                    }
+                    prev_escape = escape_down;
+
+                    for &vk in MAIN_KEY_VKS {
+                        let down = is_down(vk);
+                        let was_down = prev_down.get(&vk).copied().unwrap_or(false);
+                        prev_down.insert(vk, down);
+                        if down && !was_down {
+                            if let Some(name) = main_key_name(vk) {
+                                if main_vk.is_some() && main_vk != Some(vk) {
+                                    continue;
+                                }
+                                main_vk = Some(vk);
+                                main_name = Some(name);
+                                main_released = false;
+                                captured = captured.merged(&modifiers);
+                                let text = captured.label(Some(name));
+                                candidate = Some(text.clone());
+                                last_preview = Some(text.clone());
+                                emit(
+                                    &app,
+                                    &window_label,
+                                    &request_id,
+                                    &target,
+                                    "preview",
+                                    Some(text),
+                                    Some(
+                                        "Отпустите все клавиши, чтобы применить сочетание."
+                                            .to_string(),
+                                    ),
+                                );
+                            }
+                        } else if !down && was_down && main_vk == Some(vk) {
+                            main_released = true;
+                        }
+                    }
+
+                    if main_vk.is_some() && !modifiers.is_empty() {
+                        captured = captured.merged(&modifiers);
+                        let text = captured.label(main_name);
+                        if Some(&text) != last_preview.as_ref() {
+                            last_preview = Some(text.clone());
+                            candidate = Some(text.clone());
+                            emit(
+                                &app,
+                                &window_label,
+                                &request_id,
+                                &target,
+                                "preview",
+                                Some(text),
+                                Some(
+                                    "Отпустите все клавиши, чтобы применить сочетание.".to_string(),
+                                ),
+                            );
+                        }
+                    } else if main_vk.is_none() && modifiers.any() {
+                        let text = modifiers.label(None);
+                        if Some(&text) != last_preview.as_ref() {
+                            last_preview = Some(text.clone());
+                            emit(
+                                &app,
+                                &window_label,
+                                &request_id,
+                                &target,
+                                "preview",
+                                Some(text),
+                                Some("Добавьте основную клавишу.".to_string()),
+                            );
+                        }
+                    }
+
+                    if main_released && modifiers.is_empty() {
+                        if captured.is_empty() {
+                            emit(
+                                &app,
+                                &window_label,
+                                &request_id,
+                                &target,
+                                "preview",
+                                candidate.take(),
+                                Some("Добавьте хотя бы один модификатор.".to_string()),
+                            );
+                            captured = Modifiers::default();
+                            main_vk = None;
+                            main_name = None;
+                            main_released = false;
+                            last_preview = None;
+                            continue;
+                        }
+                        emit(
+                            &app,
+                            &window_label,
+                            &request_id,
+                            &target,
+                            "completed",
+                            candidate.take(),
+                            None,
+                        );
+                        break;
+                    }
+
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            })
+            .map_err(|err| format!("Failed to start hotkey capture thread: {err}"))?;
+
+        let mut guard = capture_slot()
+            .lock()
+            .map_err(|_| "Hotkey capture lock failed".to_string())?;
+        *guard = Some(CaptureThread {
+            stop,
+            handle: Some(handle),
+        });
+        Ok(())
+    }
+
+    pub fn stop_capture(
+        window: &WebviewWindow,
+        request_id: String,
+        target: String,
+    ) -> Result<(), String> {
+        stop_thread();
+        emit(
+            window.app_handle(),
+            window.label(),
+            &request_id,
+            &target,
+            "stopped",
+            None,
+            None,
+        );
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub use macos::{start_capture, stop_capture};
+#[cfg(target_os = "windows")]
+pub use windows::{start_capture, stop_capture};

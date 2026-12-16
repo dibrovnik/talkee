@@ -87,3 +87,70 @@ jobs:
             src-tauri/target/release/bundle/dmg/*.dmg
             Talkee-*-macos.zip
           if-no-files-found: error
+
+  build-windows:
+    name: Preflight windows
+    runs-on: windows-2022
+
+    env:
+      TALKEE_STT_RELEASE: "1"
+      TALKEE_SKIP_BEFORE_BUILD: "1"
+      TALKEE_TARGET_CPU: "native"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.98.1
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      # llama-cpp-sys (bindgen + CMake) needs libclang and CMake on Windows.
+      - name: Install LLVM and CMake
+        run: |
+          winget install --id LLVM.LLVM -e --accept-package-agreements --accept-source-agreements --silent
+          winget install --id Kitware.CMake -e --accept-package-agreements --accept-source-agreements --silent
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Cache Rust build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run quality gate
+        run: bun run gate
+
+      - name: Build bundles
+        run: bun run build:release:windows
+
+      - name: Upload preflight bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: talkee-windows-preflight
+          retention-days: 3
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error

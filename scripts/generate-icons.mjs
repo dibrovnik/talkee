@@ -25,8 +25,9 @@ const APP_ICON_SVG = join(BRAND_DIR, "app-icon.svg");
 const TRAY_ICON_SVG = join(BRAND_DIR, "tray-icon.svg");
 const TRAY_RECORDING_SVG = join(BRAND_DIR, "tray-icon-recording.svg");
 
-// Files `tauri icon` emits that a macOS-only bundle never uses.
-const UNUSED_ICON_FILES = [/^icon\.ico$/, /^Square.*\.png$/, /^StoreLogo\.png$/];
+// Files `tauri icon` emits that neither bundle uses. `icon.ico` is kept:
+// the Windows NSIS/exe icon comes from it.
+const UNUSED_ICON_FILES = [/^Square.*\.png$/, /^StoreLogo\.png$/];
 const UNUSED_ICON_DIRS = ["android", "ios"];
 
 /** Rasterize an SVG to PNG bytes at the requested pixel width. */

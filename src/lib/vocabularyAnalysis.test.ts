@@ -35,7 +35,7 @@ test("only completed original dictation is eligible and compact legacy raw is re
   expect(sources[3].before).toBe("Открой PIM");
 });
 test("Unicode escaped JSON budgets retain the last tail and coverage only skips same fingerprint", async () => {
-  const sources = await analysisSources([entry("long", 'кириллица " 😀 '.repeat(600) + "КОНЕЦ")]);
+  const sources = await analysisSources([entry("long", `${'кириллица " 😀 '.repeat(600)}КОНЕЦ`)]);
   const state = createEmptyVocabularyState();
   for (const local of [true, false]) {
     state.coverage = [];
